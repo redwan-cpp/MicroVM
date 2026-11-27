@@ -1,0 +1,83 @@
+# contrib/lima/microvm.yaml: the Linux VM that MicroVM runs in on a Mac.
+#
+# macOS has no KVM, so Firecracker cannot run on it. On an Apple M3 or newer
+# with macOS 15 or newer, Apple's Virtualization framework ("vz") can give a
+# Linux VM nested virtualization: that VM has /dev/kvm, and MicroVM runs
+# inside it unchanged, on arm64. Lima (https://lima-vm.io) creates and runs
+# that VM from this file. scripts/macos/spike.sh uses it; by hand:
+#
+#   limactl validate contrib/lima/microvm.yaml
+#   limactl start --name=microvm contrib/lima/microvm.yaml
+#
+# Whether Firecracker really works nested on Apple Silicon is what the spike
+# (docs/macos.md) finds out. Nothing here is verified on a Mac yet.
+
+# Lima 1.0.0 is the first release with nestedVirtualization for vz; older
+# releases refuse this file. spike.sh checks the version too.
+minimumLimaVersion: "1.0.0"
+
+vmType: vz
+arch: aarch64
+# Needs an M3 or newer and macOS 15 or newer; Lima refuses to start the VM
+# otherwise.
+nestedVirtualization: true
+
+# Debian 13 (trixie), Debian's own arm64 cloud image, pinned to one dated
+# build by its SHA-512 from the SHA512SUMS file published next to it
+# (checked by downloading the image on 2026-11-27). Lima refuses any other
+# file. Debian removes dated builds after some months: then pick a newer
+# folder from https://cloud.debian.org/images/cloud/trixie/ and update both
+# lines. Its kernel (6.12, cloud-arm64) has KVM built in.
+images:
+- location: "https://cloud.debian.org/images/cloud/trixie/20261123-2671/debian-13-genericcloud-arm64-20261123-2671.qcow2"
+  arch: aarch64
+  digest: "sha512:3942cc527cb142f1cd8f5382b6411e9fe5e8f06b8f33cc2800faef9dff658fbdec4f0ac395a4eae02e8e1706f9dd71224ebbee8d5c5f763773d39e75a1321d81"
+
+cpus: 4
+memory: "8GiB"
+disk: "30GiB"
+
+# No folder of the Mac is shared with the VM. The repository and the state
+# folder live on the VM's own ext4 disk: MicroVM needs hard links and one
+# filesystem (st_dev), which a shared macOS folder cannot give.
+mounts: []
+
+# No containers: MicroVM does not use them, and they would cost a large
+# download at first start.
+containerd:
+  system: false
+  user: false
+
+# Only the demo UI's port (sandboxctl ui, on 127.0.0.1:8090 in the VM)
+# reaches the Mac, and only the Mac's own 127.0.0.1. Rules are checked in
+# order; the second one stops every other port, TCP and UDP, of any
+# address in the VM.
+portForwards:
+- guestIP: "127.0.0.1"
+  guestPort: 8090
+  hostIP: "127.0.0.1"
+  hostPort: 8090
+- guestIP: "0.0.0.0"
+  proto: any
+  ignore: true
+
+# Runs as root at every start of the VM, so it must be safe to run again.
+# Installs what MicroVM's build needs (Go comes later, pinned, from
+# scripts/linux/install-go.sh) and puts your VM user in group kvm for
+# /dev/kvm. A group added here may not apply to a shell that Lima's reused
+# SSH connection already has open: spike.sh restarts the VM once if
+# /dev/kvm is denied.
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    packages="git make uidmap e2fsprogs curl"
+    # shellcheck disable=SC2086 # one word per package on purpose
+    if ! dpkg-query -W $packages >/dev/null 2>&1; then
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends $packages
+    fi
+    getent group kvm >/dev/null || groupadd --system kvm
+    usermod -aG kvm "{{.User}}"
