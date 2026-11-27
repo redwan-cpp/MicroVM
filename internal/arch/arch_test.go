@@ -2,6 +2,7 @@ package arch
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -47,7 +48,8 @@ func TestHost(t *testing.T) {
 	}
 }
 
-// shellArch runs one function of scripts/lib/arch.sh with bash.
+// shellArch runs one function of scripts/lib/arch.sh with bash, with one
+// argument.
 func shellArch(t *testing.T, fn, name string) (string, error) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
@@ -98,6 +100,28 @@ func TestShellAgrees(t *testing.T) {
 	if host, err := Host(); err == nil {
 		if got, err := shellArch(t, "microvm_arch", ""); err != nil || got != string(host) {
 			t.Errorf("microvm_arch with no name = %q, %v; want this machine, %q", got, err, host)
+		}
+	}
+}
+
+// TestShellELFArch checks microvm_elf_arch, which the scripts use to make
+// sure a program fits the architecture it is meant for: the test binary
+// itself is a program for this machine, and a text file is no program.
+func TestShellELFArch(t *testing.T) {
+	host, err := Host()
+	if err != nil {
+		t.Skip(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := shellArch(t, "microvm_elf_arch", self); err != nil || got != string(host) {
+		t.Errorf("microvm_elf_arch on the test binary = %q, %v; want %q", got, err, host)
+	}
+	for _, path := range []string{"arch.go", filepath.Join(t.TempDir(), "missing")} {
+		if got, err := shellArch(t, "microvm_elf_arch", path); err == nil {
+			t.Errorf("microvm_elf_arch %s = %q, want an error", path, got)
 		}
 	}
 }

@@ -6,13 +6,26 @@
 # never uses the host's kernel, so a bug in the guest kernel stays inside the
 # VM. We use the small kernel the Firecracker team builds for their own CI.
 # It is configured for Firecracker's few virtual devices and nothing else.
+#
+# It fetches the kernel for this machine's architecture (x86_64 or aarch64)
+# into guest/out/vmlinux. That name is kept on every architecture, so
+# sandboxd, make boot and the tests always find the kernel in one place,
+# although on aarch64 the file is an arm64 "Image", not an ELF vmlinux. To
+# fetch (and check) another architecture's kernel, name it and a separate
+# folder:
+#
+#   ARCH=aarch64 OUT_DIR=/tmp/guest-aarch64 guest/fetch-kernel.sh
 set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../scripts/lib/arch.sh
+. "${REPO_ROOT}/scripts/lib/arch.sh"
 
 KERNEL_VERSION="6.1.155"
 # The Firecracker CI folder the kernel comes from. Kernels from older CI
 # folders boot fine on newer Firecracker releases.
 CI_VERSION="v1.15"
-ARCH="x86_64"
+ARCH="$(microvm_arch "${ARCH:-}")" # this machine's, unless ARCH= names another
 URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/${CI_VERSION}/${ARCH}/vmlinux-${KERNEL_VERSION}"
 
 # SHA-256 of that file, one per architecture. Firecracker's CI bucket
@@ -28,13 +41,18 @@ case "${ARCH}" in
   aarch64) EXPECTED_SHA256="e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591" ;;
 esac
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${REPO_ROOT}/guest/out"
+HOST_ARCH="$(microvm_arch)"
+if [[ -z "${OUT_DIR:-}" && "${ARCH}" != "${HOST_ARCH}" ]]; then
+  echo "error: ARCH=${ARCH} is not this machine (${HOST_ARCH}): set OUT_DIR to a separate folder," >&2
+  echo "       so an ${ARCH} kernel never replaces guest/out/vmlinux" >&2
+  exit 2
+fi
+OUT="${OUT_DIR:-${REPO_ROOT}/guest/out}"
 DEST="${OUT}/vmlinux"
 
 # Already there and still the right file? Then there is nothing to do.
 if [[ -f "${DEST}" ]] && echo "${EXPECTED_SHA256}  ${DEST}" | sha256sum --check --status --strict -; then
-  echo "guest kernel ${KERNEL_VERSION} is already in ${DEST}"
+  echo "guest kernel ${KERNEL_VERSION} (${ARCH}) is already in ${DEST}"
   exit 0
 fi
 
@@ -50,4 +68,4 @@ echo "${EXPECTED_SHA256}  ${WORK}/vmlinux" | sha256sum --check --strict -
 mkdir -p "${OUT}"
 install -m 0644 "${WORK}/vmlinux" "${DEST}"
 echo "${KERNEL_VERSION}" > "${OUT}/vmlinux.VERSION"
-echo "==> Installed guest kernel ${KERNEL_VERSION} into ${DEST}"
+echo "==> Installed guest kernel ${KERNEL_VERSION} (${ARCH}) into ${DEST}"

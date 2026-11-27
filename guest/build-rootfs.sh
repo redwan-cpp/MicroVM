@@ -13,12 +13,24 @@
 # (uid 0). We get that without being root by running the build inside a
 # *user namespace* (`unshare --map-root-user --map-auto`), where our own user
 # shows up as uid 0. mmdebstrap's unshare mode uses the same trick.
+#
+# It builds the disk for this machine's architecture (x86_64 or aarch64).
+# Another architecture's disk can be built here too: nothing in it runs
+# during the build. Name the architecture, a separate folder, and an agent
+# built for it (the build checks the agent's architecture either way):
+#
+#   CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -o /tmp/arm64/sandbox-agent ./cmd/sandbox-agent
+#   ARCH=aarch64 OUT_DIR=/tmp/guest-aarch64 AGENT=/tmp/arm64/sandbox-agent guest/build-rootfs.sh
 set -euo pipefail
 export PATH="${PATH}:/usr/sbin:/sbin" # mkfs.ext4 lives in sbin
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../scripts/lib/arch.sh
+. "${REPO_ROOT}/scripts/lib/arch.sh"
+
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
-ARCH="x86_64"
+ARCH="$(microvm_arch "${ARCH:-}")" # this machine's, unless ARCH= names another
 TARBALL="alpine-minirootfs-${ALPINE_VERSION}-${ARCH}.tar.gz"
 URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/${ARCH}/${TARBALL}"
 # SHA-256 from Alpine's own release list (latest-releases.yaml and the
@@ -31,14 +43,27 @@ esac
 # Alpine takes about 8 MB and sandbox-agent about 11 MB; the rest is headroom.
 IMAGE_SIZE="64M"
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${REPO_ROOT}/guest/out"
+HOST_ARCH="$(microvm_arch)"
+if [[ -z "${OUT_DIR:-}" && "${ARCH}" != "${HOST_ARCH}" ]]; then
+  echo "error: ARCH=${ARCH} is not this machine (${HOST_ARCH}): set OUT_DIR to a separate folder," >&2
+  echo "       so an ${ARCH} disk never replaces guest/out/rootfs.ext4" >&2
+  exit 2
+fi
+OUT="${OUT_DIR:-${REPO_ROOT}/guest/out}"
 CACHE="${OUT}/cache"
 INIT="${REPO_ROOT}/guest/init/demo-init"
-AGENT="${REPO_ROOT}/bin/sandbox-agent"
+AGENT="${AGENT:-${REPO_ROOT}/bin/sandbox-agent}"
 DEST="${OUT}/rootfs.ext4"
 
 [[ -x "${AGENT}" ]] || { echo "error: no ${AGENT}. Run: make build (or make guest)" >&2; exit 1; }
+# An agent for another architecture would only fail inside the VM, at its
+# first start, with a puzzling error. Catch it here.
+agent_arch="$(microvm_elf_arch "${AGENT}")"
+if [[ "${agent_arch}" != "${ARCH}" ]]; then
+  echo "error: ${AGENT} is built for ${agent_arch}, but this disk is for ${ARCH}." >&2
+  echo "       Build one with GOARCH=$(microvm_goarch "${ARCH}") and pass it as AGENT=..." >&2
+  exit 1
+fi
 mkdir -p "${CACHE}"
 
 # 1. Download the tarball once, and check it every time.
@@ -61,7 +86,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> Building ${DEST} (Alpine ${ALPINE_VERSION}, ${IMAGE_SIZE})"
+echo "==> Building ${DEST} (Alpine ${ALPINE_VERSION} ${ARCH}, ${IMAGE_SIZE})"
 unshare --map-root-user --map-auto -- bash -euo pipefail -c '
   tarball="$1" stage="$2" init="$3" agent="$4" image="$5" size="$6"
   tar -xzf "${tarball}" -C "${stage}" --numeric-owner

@@ -3,14 +3,25 @@
 # check that it's exactly the file we expect, and put the two programs in
 # third_party/firecracker/. Run it with `make firecracker`.
 #
+# It fetches the build for this machine's architecture (x86_64 or aarch64).
+# To fetch (and check) another architecture's, name it and a separate
+# folder, so this machine's programs are never replaced by ones that
+# cannot run here:
+#
+#   ARCH=aarch64 OUT_DIR=/tmp/fc-aarch64 scripts/fetch-firecracker.sh
+#
 # Why a checksum? A SHA-256 checksum is a fingerprint of a file. If even one
 # byte changes (a broken download, or someone tampering with the file), the
 # fingerprint changes completely. We wrote the expected fingerprint below
 # when we chose this version, so any other file is rejected.
 set -euo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/arch.sh
+. "${REPO_ROOT}/scripts/lib/arch.sh"
+
 VERSION="v1.17.0"
-ARCH="x86_64"
+ARCH="$(microvm_arch "${ARCH:-}")" # this machine's, unless ARCH= names another
 # SHA-256 of firecracker-${VERSION}-${ARCH}.tgz, one per architecture,
 # copied from the official release page when we pinned it: x86_64 on
 # 2026-11-04; aarch64 on 2026-11-27, also checked against the .sha256.txt
@@ -20,14 +31,21 @@ case "${ARCH}" in
   aarch64) EXPECTED_SHA256="e351ebe4f7a16b5873bbd51005d2e6767103cff4d5ebc829df2d3f95a93e2256" ;;
 esac
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="${REPO_ROOT}/third_party/firecracker"
+HOST_ARCH="$(microvm_arch)"
+if [[ -z "${OUT_DIR:-}" && "${ARCH}" != "${HOST_ARCH}" ]]; then
+  echo "error: ARCH=${ARCH} is not this machine (${HOST_ARCH}): set OUT_DIR to a separate folder," >&2
+  echo "       so ${ARCH} programs never replace the ones in third_party/firecracker" >&2
+  exit 2
+fi
+DEST="${OUT_DIR:-${REPO_ROOT}/third_party/firecracker}"
 TARBALL="firecracker-${VERSION}-${ARCH}.tgz"
 URL="https://github.com/firecracker-microvm/firecracker/releases/download/${VERSION}/${TARBALL}"
 
-# Already installed at this version? Then there's nothing to do.
-if [[ -x "${DEST}/firecracker" ]] && [[ "$(cat "${DEST}/VERSION" 2>/dev/null)" == "${VERSION}" ]]; then
-  echo "firecracker ${VERSION} is already installed in ${DEST}"
+# Already installed at this version, for this architecture? Then there's
+# nothing to do. (The architecture is read from the program itself.)
+if [[ -x "${DEST}/firecracker" ]] && [[ "$(cat "${DEST}/VERSION" 2>/dev/null)" == "${VERSION}" ]] &&
+  [[ "$(microvm_elf_arch "${DEST}/firecracker" 2>/dev/null)" == "${ARCH}" ]]; then
+  echo "firecracker ${VERSION} (${ARCH}) is already installed in ${DEST}"
   exit 0
 fi
 
@@ -62,5 +80,10 @@ install -m 0644 "${RELEASE_DIR}/firecracker_spec-${VERSION}.yaml" "${DEST}/firec
 echo "${VERSION}" > "${DEST}/VERSION"
 
 echo "==> Installed into ${DEST}:"
-"${DEST}/firecracker" --version | head -1
-"${DEST}/jailer" --version | head -1
+if [[ "${ARCH}" == "${HOST_ARCH}" ]]; then
+  "${DEST}/firecracker" --version | head -1
+  "${DEST}/jailer" --version | head -1
+else
+  # They cannot run here; say what they are instead.
+  echo "firecracker ${VERSION} and jailer ${VERSION}, for ${ARCH} (they do not run on this ${HOST_ARCH} machine)"
+fi

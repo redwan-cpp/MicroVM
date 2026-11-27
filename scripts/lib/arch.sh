@@ -1,5 +1,5 @@
 # scripts/lib/arch.sh: the one place our shell scripts name a CPU
-# architecture. Source it (`. scripts/lib/arch.sh`); it only defines two
+# architecture. Source it (`. scripts/lib/arch.sh`); it only defines
 # functions. internal/arch is the same mapping in Go, and a Go test checks
 # that the two agree.
 #
@@ -40,5 +40,31 @@ microvm_goarch() {
   case "${arch}" in
     x86_64) echo "amd64" ;;
     aarch64) echo "arm64" ;;
+  esac
+}
+
+# microvm_elf_arch FILE prints the architecture the program FILE is built
+# for (x86_64 or aarch64), read from its ELF header, so a script can check
+# that a program fits the machine it is meant for. Not an ELF file, or
+# another architecture: an error on stderr and status 1.
+microvm_elf_arch() {
+  local file="$1" header
+  # The first 20 bytes, as numbers: "\x7fELF" (127 69 76 70), then at
+  # offset 5 the byte order (1 = little-endian, as on both of ours), and at
+  # offsets 18-19 the machine: 62 is x86-64, 183 is AArch64.
+  header="$(od -An -tu1 -N20 -v "${file}" 2>/dev/null | tr -s ' \n' '  ')" || header=""
+  # shellcheck disable=SC2086 # split the numbers into $1..$20 on purpose
+  set -- ${header}
+  if [[ $# -lt 20 || "$1 $2 $3 $4" != "127 69 76 70" || "$6" != "1" ]]; then
+    echo "error: ${file} is not a little-endian ELF program" >&2
+    return 1
+  fi
+  case "$((${19} + 256 * ${20}))" in
+    62) echo "x86_64" ;;
+    183) echo "aarch64" ;;
+    *)
+      echo "error: ${file} is built for ELF machine $((${19} + 256 * ${20})), neither x86_64 nor aarch64" >&2
+      return 1
+      ;;
   esac
 }
