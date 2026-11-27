@@ -11,9 +11,14 @@ set -euo pipefail
 
 VERSION="v1.17.0"
 ARCH="x86_64"
-# SHA-256 of firecracker-${VERSION}-${ARCH}.tgz, copied from the official
-# release page when we pinned this version (2026-11-04).
-EXPECTED_SHA256="06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558"
+# SHA-256 of firecracker-${VERSION}-${ARCH}.tgz, one per architecture,
+# copied from the official release page when we pinned it: x86_64 on
+# 2026-11-04; aarch64 on 2026-11-27, also checked against the .sha256.txt
+# file published next to the tarball and by downloading it.
+case "${ARCH}" in
+  x86_64) EXPECTED_SHA256="06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558" ;;
+  aarch64) EXPECTED_SHA256="e351ebe4f7a16b5873bbd51005d2e6767103cff4d5ebc829df2d3f95a93e2256" ;;
+esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="${REPO_ROOT}/third_party/firecracker"

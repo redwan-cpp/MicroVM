@@ -22,8 +22,12 @@ ARCH="x86_64"
 TARBALL="alpine-minirootfs-${ALPINE_VERSION}-${ARCH}.tar.gz"
 URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/${ARCH}/${TARBALL}"
 # SHA-256 from Alpine's own release list (latest-releases.yaml and the
-# .sha256 file next to the tarball), checked when we pinned it (2026-11-18).
-EXPECTED_SHA256="cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012"
+# .sha256 file next to the tarball), one per architecture, checked when we
+# pinned it: x86_64 on 2026-11-18, aarch64 on 2026-11-27.
+case "${ARCH}" in
+  x86_64) EXPECTED_SHA256="cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012" ;;
+  aarch64) EXPECTED_SHA256="4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de" ;;
+esac
 # Alpine takes about 8 MB and sandbox-agent about 11 MB; the rest is headroom.
 IMAGE_SIZE="64M"
 
