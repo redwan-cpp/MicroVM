@@ -57,7 +57,9 @@ else
   echo "@@exit=0@@"
 fi
 
-# Restart the "machine". With reboot=k on the kernel command line this
-# resets the virtual keyboard controller, and Firecracker exits: the VM and
-# everything in it is gone.
+# Restart the "machine", and Firecracker exits: the VM and everything in it
+# is gone. On x86_64, reboot=k on the kernel command line makes the kernel
+# reset the virtual keyboard controller; on aarch64 it asks the hypervisor
+# through PSCI (described in Firecracker's device tree). Firecracker treats
+# either one as the end of the VM (see snapshot.BootArgs).
 reboot -f

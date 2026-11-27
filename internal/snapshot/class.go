@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/redwan-cpp/MicroVM/internal/arch"
 )
 
 // The names every VM made from a snapshot sees in its working directory.
@@ -51,13 +53,39 @@ const (
 // reserved; each VM has its own vsock device, so every VM may use 3.
 const GuestCID = 3
 
-// BootArgs is the kernel command line of the VM a snapshot is made from:
-// the one from scripts/boot-vm.sh (docs/learn/06-firecracker-api.md
-// explains each word) plus sandbox_mode=agent, which makes
-// guest/init/demo-init start sandbox-agent.
-const BootArgs = "console=ttyS0 reboot=k panic=1 pci=off nomodule init=/sbin/demo-init" +
-	" i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd quiet loglevel=1" +
-	" sandbox_mode=agent"
+// BootArgs returns the kernel command line of a VM on architecture a, the
+// only place it is defined: the VM a snapshot is made from, and the e2e
+// tests' VMs. It is scripts/boot-vm.sh's command line (which keeps a copy
+// that a test checks; docs/learn/06-firecracker-api.md explains each word)
+// plus sandbox_mode=agent, which makes guest/init/demo-init start
+// sandbox-agent.
+//
+// x86_64: the serial console (ttyS0), reboot=k (the guest reboots through
+// the virtual keyboard controller, and Firecracker exits), pci=off (there
+// is no PCI bus to search), and four i8042 flags that skip the keyboard
+// controller's slow probes.
+//
+// aarch64 follows Firecracker v1.17's getting-started guide for aarch64:
+// keep_bootcon in front of the serial console. Firecracker only creates
+// the serial device when the command line names a console, and adds the
+// matching earlycon itself; keep_bootcon keeps that early console after
+// ttyS0 takes over. The guest reboots through PSCI (Firecracker's device
+// tree describes it), which Firecracker also treats as "exit", so there is
+// no reboot= flag. There is no i8042 controller, and no pci=off: on arm64
+// it is an unknown option (devices come from the device tree).
+func BootArgs(a arch.Arch) (string, error) {
+	var base string
+	switch a {
+	case arch.X86_64:
+		base = "console=ttyS0 reboot=k panic=1 pci=off nomodule init=/sbin/demo-init" +
+			" i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd"
+	case arch.AArch64:
+		base = "keep_bootcon console=ttyS0 panic=1 nomodule init=/sbin/demo-init"
+	default:
+		return "", fmt.Errorf("snapshot: no kernel command line for architecture %q", a)
+	}
+	return base + " quiet loglevel=1 sandbox_mode=agent", nil
+}
 
 // Class is a size class: the shape of a VM, fixed when its snapshot is
 // made. A restored VM always has exactly the vCPUs and memory of its

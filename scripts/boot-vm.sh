@@ -23,6 +23,9 @@ options:
   --timeout SEC    destroy the VM after this many seconds (default 30)
   --kernel-log     show the guest kernel's boot messages
   -q, --quiet      hide the API calls
+  --print-boot-args
+                   print the kernel command line and stop (no VM; set
+                   ARCH=x86_64 or ARCH=aarch64 for another architecture's)
 EOF
 }
 
@@ -31,6 +34,7 @@ MEM_MIB=256
 TIMEOUT=30
 KERNEL_LOG=0
 SHOW_API=1
+PRINT_ARGS=0
 CMD=""
 while (($#)); do
   case "$1" in
@@ -39,6 +43,7 @@ while (($#)); do
     --timeout) TIMEOUT="${2:?--timeout needs a number}"; shift 2 ;;
     --kernel-log) KERNEL_LOG=1; shift ;;
     -q | --quiet) SHOW_API=0; shift ;;
+    --print-boot-args) PRINT_ARGS=1; shift ;;
     -h | --help) usage; exit 0 ;;
     --) shift; CMD="$*"; break ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -59,6 +64,50 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FC="${REPO_ROOT}/third_party/firecracker/firecracker"
 KERNEL="${REPO_ROOT}/guest/out/vmlinux"
 ROOTFS="${REPO_ROOT}/guest/out/rootfs.ext4"
+# shellcheck source=lib/arch.sh
+. "${REPO_ROOT}/scripts/lib/arch.sh"
+HOST_ARCH="$(microvm_arch)"
+ARCH="$(microvm_arch "${ARCH:-}")" # this machine's, unless ARCH= says otherwise
+
+# --- The kernel command line ------------------------------------------------
+# Start-up words for the guest kernel. They depend on the architecture.
+# This is a copy of snapshot.BootArgs (internal/snapshot/class.go), which
+# sandboxd and the tests use; a Go test checks that the two agree. Both:
+# console on the serial port, reboot = exit, and our init as PID 1.
+# Firecracker adds "root=/dev/vda ro" for the root drive.
+case "${ARCH}" in
+  x86_64)
+    # The i8042 flags skip probing for a mouse and other keyboard-controller
+    # extras that a microVM doesn't have; the probe alone cost about 0.5 s.
+    # We keep the controller itself: "reboot=k" uses it to power off.
+    BOOT_ARGS="console=ttyS0 reboot=k panic=1 pci=off nomodule init=/sbin/demo-init"
+    BOOT_ARGS+=" i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd"
+    ;;
+  aarch64)
+    # As in Firecracker's guide for aarch64: keep_bootcon keeps the early
+    # console (Firecracker adds its earlycon= itself) after ttyS0 takes
+    # over. The guest reboots through PSCI, which Firecracker also treats as
+    # "exit". So no reboot=, no i8042 (there is none) and no pci=off (an
+    # unknown option on arm64).
+    BOOT_ARGS="keep_bootcon console=ttyS0 panic=1 nomodule init=/sbin/demo-init"
+    ;;
+esac
+((KERNEL_LOG)) || BOOT_ARGS+=" quiet loglevel=1"
+if [[ -n "${CMD}" ]]; then
+  # The command travels on the kernel command line, which splits on spaces,
+  # so it goes base64-encoded. From week 2 sandbox-agent receives it over vsock.
+  CMD_B64="$(printf '%s' "${CMD}" | base64 -w0)"
+  ((${#CMD_B64} < 1500)) || { echo "error: command too long for the kernel command line" >&2; exit 2; }
+  BOOT_ARGS+=" sandbox_cmd_b64=${CMD_B64}"
+fi
+if ((PRINT_ARGS)); then
+  echo "${BOOT_ARGS}"
+  exit 0
+fi
+[[ "${ARCH}" == "${HOST_ARCH}" ]] || {
+  echo "error: this machine is ${HOST_ARCH}, so it only boots ${HOST_ARCH} guests (ARCH=${ARCH})" >&2
+  exit 2
+}
 
 # --- 0. Preflight: is everything we need here? -----------------------------
 [[ -x "${FC}" ]] || { echo "error: no Firecracker. Run: make firecracker" >&2; exit 1; }
@@ -155,22 +204,8 @@ for _ in $(seq 100); do [[ -S "${SOCK}" ]] && break; sleep 0.02; done
 echo "${Y}▶ Firecracker is running (pid ${FC_PID}). Building the VM through its API:${N}"
 
 # --- 2. Describe the machine ------------------------------------------------
-# Kernel command line: console on the serial port, reboot = exit, and our
-# init as PID 1. Firecracker adds "root=/dev/vda ro" for the root drive.
-# The i8042 flags skip probing for a mouse and other keyboard-controller
-# extras that a microVM doesn't have; the probe alone cost about 0.5 s. We
-# keep the controller itself: "reboot=k" uses it to power off.
-BOOT_ARGS="console=ttyS0 reboot=k panic=1 pci=off nomodule init=/sbin/demo-init"
-BOOT_ARGS+=" i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd"
-((KERNEL_LOG)) || BOOT_ARGS+=" quiet loglevel=1"
-if [[ -n "${CMD}" ]]; then
-  # The command travels on the kernel command line, which splits on spaces,
-  # so it goes base64-encoded. From week 2 sandbox-agent receives it over vsock.
-  CMD_B64="$(printf '%s' "${CMD}" | base64 -w0)"
-  ((${#CMD_B64} < 1500)) || { echo "error: command too long for the kernel command line" >&2; exit 2; }
-  BOOT_ARGS+=" sandbox_cmd_b64=${CMD_B64}"
-fi
-
+# Its size, its kernel with the command line from the top of this script,
+# and its read-only root disk.
 api PUT /machine-config "{\"vcpu_count\": ${VCPUS}, \"mem_size_mib\": ${MEM_MIB}}"
 api PUT /boot-source "{\"kernel_image_path\": \"${KERNEL}\", \"boot_args\": \"${BOOT_ARGS}\"}"
 # The root disk is shared and read-only: no run can change it for the next.

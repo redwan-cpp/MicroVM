@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/redwan-cpp/MicroVM/internal/agentclient"
+	"github.com/redwan-cpp/MicroVM/internal/arch"
 	agentv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/agent/v1"
 	"github.com/redwan-cpp/MicroVM/internal/state"
 	"github.com/redwan-cpp/MicroVM/internal/vmm"
@@ -95,6 +96,16 @@ func Build(ctx context.Context, root *state.Root, class Class, cfg BuildConfig) 
 			return nil, err
 		}
 	}
+	// The build VM runs on this machine, so it boots with this machine's
+	// architecture's command line.
+	host, err := arch.Host()
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: %w", err)
+	}
+	bootArgs, err := BootArgs(host)
+	if err != nil {
+		return nil, err
+	}
 
 	classDir := filepath.Join(root.SnapshotsDir(), class.Name)
 	if err := os.MkdirAll(classDir, 0o700); err != nil {
@@ -116,7 +127,7 @@ func Build(ctx context.Context, root *state.Root, class Class, cfg BuildConfig) 
 	if err := linkFile(cfg.Rootfs, filepath.Join(tmp, RootfsName)); err != nil {
 		return nil, err
 	}
-	vm, err := bootAndSnapshot(ctx, root, class, cfg, tmp)
+	vm, err := bootAndSnapshot(ctx, root, class, cfg, bootArgs, tmp)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot: build %s: %w", class.Name, err)
 	}
@@ -182,10 +193,11 @@ type builtVM struct {
 	vmgenid      bool
 }
 
-// bootAndSnapshot runs the build VM in a fresh run folder and moves its
-// vm.snap and mem.snap into storeDir, which must already hold the root
-// disk. The run folder is deleted afterwards.
-func bootAndSnapshot(ctx context.Context, root *state.Root, class Class, cfg BuildConfig, storeDir string) (builtVM, error) {
+// bootAndSnapshot runs the build VM, with kernel command line bootArgs, in
+// a fresh run folder and moves its vm.snap and mem.snap into storeDir,
+// which must already hold the root disk. The run folder is deleted
+// afterwards.
+func bootAndSnapshot(ctx context.Context, root *state.Root, class Class, cfg BuildConfig, bootArgs, storeDir string) (builtVM, error) {
 	_, runDir, err := root.NewRunDir()
 	if err != nil {
 		return builtVM{}, err
@@ -215,7 +227,7 @@ func bootAndSnapshot(ctx context.Context, root *state.Root, class Class, cfg Bui
 			return api.PutMachineConfig(ctx, vmm.MachineConfig{VCPUCount: class.VCPUs, MemSizeMiB: class.MemoryMiB})
 		},
 		func() error {
-			return api.PutBootSource(ctx, vmm.BootSource{KernelImagePath: cfg.Kernel, BootArgs: BootArgs})
+			return api.PutBootSource(ctx, vmm.BootSource{KernelImagePath: cfg.Kernel, BootArgs: bootArgs})
 		},
 		func() error {
 			return api.PutDrive(ctx, vmm.Drive{DriveID: "rootfs", PathOnHost: RootfsName, IsRootDevice: true, IsReadOnly: true})

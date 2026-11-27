@@ -25,21 +25,16 @@ import (
 
 	"github.com/redwan-cpp/MicroVM/internal/agent"
 	"github.com/redwan-cpp/MicroVM/internal/agentclient"
+	"github.com/redwan-cpp/MicroVM/internal/arch"
 	"github.com/redwan-cpp/MicroVM/internal/clone"
 	agentv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/agent/v1"
+	"github.com/redwan-cpp/MicroVM/internal/snapshot"
 	"github.com/redwan-cpp/MicroVM/internal/state"
 	"github.com/redwan-cpp/MicroVM/internal/vmm"
 	"github.com/redwan-cpp/MicroVM/internal/vsockconn"
 )
 
 const (
-	// bootArgs is the kernel command line: the same as scripts/boot-vm.sh
-	// (see the comments there), plus sandbox_mode=agent, which makes
-	// guest/init/demo-init start sandbox-agent.
-	bootArgs = "console=ttyS0 reboot=k panic=1 pci=off nomodule init=/sbin/demo-init" +
-		" i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd quiet loglevel=1" +
-		" sandbox_mode=agent"
-
 	// guestCID is the guest's vsock address. 0-2 are reserved; 3 is the
 	// first free one. Each VM has its own vsock device, so every VM may
 	// use 3.
@@ -50,10 +45,14 @@ const (
 	readyTimeout = 5 * time.Second
 )
 
-// artifacts are the files a VM is made of.
+// artifacts are the files a VM is made of, and its kernel command line.
 type artifacts struct {
 	repo                        string // the repository root
 	firecracker, kernel, rootfs string
+	// bootArgs is snapshot.BootArgs for this machine's architecture: the
+	// same command line as scripts/boot-vm.sh plus sandbox_mode=agent,
+	// which makes guest/init/demo-init start sandbox-agent.
+	bootArgs string
 }
 
 // repoRoot finds the repository: the nearest folder upwards from the
@@ -98,6 +97,13 @@ func findArtifacts(t *testing.T) artifacts {
 		if _, err := os.Stat(f); err != nil {
 			t.Skipf("no guest image (%v): run make guest", err)
 		}
+	}
+	host, err := arch.Host()
+	if err == nil {
+		a.bootArgs, err = snapshot.BootArgs(host)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	return a
 }
@@ -156,7 +162,7 @@ func bootVM(t *testing.T, a artifacts, root *state.Root) *vm {
 			return api.PutMachineConfig(ctx, vmm.MachineConfig{VCPUCount: 1, MemSizeMiB: 256})
 		},
 		func() error {
-			return api.PutBootSource(ctx, vmm.BootSource{KernelImagePath: a.kernel, BootArgs: bootArgs})
+			return api.PutBootSource(ctx, vmm.BootSource{KernelImagePath: a.kernel, BootArgs: a.bootArgs})
 		},
 		func() error {
 			return api.PutDrive(ctx, vmm.Drive{DriveID: "rootfs", PathOnHost: a.rootfs, IsRootDevice: true, IsReadOnly: true})

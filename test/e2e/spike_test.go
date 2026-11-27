@@ -97,7 +97,7 @@ func TestSpikeSnapshotPaths(t *testing.T) {
 	fc := startFirecracker(t, a.firecracker, build)
 	api := fc.Client()
 	must(t, fc, "machine config", api.PutMachineConfig(ctx, vmm.MachineConfig{VCPUCount: 1, MemSizeMiB: 256}))
-	must(t, fc, "boot source", api.PutBootSource(ctx, vmm.BootSource{KernelImagePath: a.kernel, BootArgs: bootArgs}))
+	must(t, fc, "boot source", api.PutBootSource(ctx, vmm.BootSource{KernelImagePath: a.kernel, BootArgs: a.bootArgs}))
 	must(t, fc, "root disk", api.PutDrive(ctx, vmm.Drive{
 		DriveID: "rootfs", PathOnHost: "rootfs.ext4", IsRootDevice: true, IsReadOnly: true,
 	}))
