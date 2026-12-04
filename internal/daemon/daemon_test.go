@@ -1181,6 +1181,45 @@ func TestHostStatsAndJailedUID(t *testing.T) {
 	if err != nil || len(stats.GetClones()) != 0 {
 		t.Errorf("after the runs: %v, %v; want no clones", stats, err)
 	}
+
+	// In jailer mode the daemon counts Firecrackers by cgroup, not by
+	// working folder (a jailed one's reads as its chroot's "/"): of a
+	// fake /proc's three processes, only the one in microvm/<id> counts.
+	h.srv.stats.procDir = fakeProc(t, map[string]fakeProcess{
+		"10": {cwd: "/", cgroup: "0::/microvm/r-00000000000000bb\n"},
+		"11": {cwd: filepath.Join(root.RunsDir(), "r-00000000000000aa"), cgroup: "0::/user.slice\n"},
+		"12": {cwd: "/", cgroup: "0::/system.slice\n"},
+	})
+	stats, err = h.client.HostStats(ctx, &daemonv1.HostStatsRequest{})
+	if err != nil || stats.GetFirecrackerProcesses().GetN() != 1 || stats.GetFirecrackerProcesses().GetError() != "" {
+		t.Errorf("jailer mode with one jailed Firecracker: %v, %v; want 1 process", stats.GetFirecrackerProcesses(), err)
+	}
+}
+
+// fakeProcess is one process in a fake /proc: its working folder and
+// its /proc/<pid>/cgroup ("" for none, as for a process that is gone).
+type fakeProcess struct{ cwd, cgroup string }
+
+// fakeProc makes a fake /proc with these processes, and a "self" that is
+// not one.
+func fakeProc(t *testing.T, procs map[string]fakeProcess) string {
+	t.Helper()
+	proc := t.TempDir()
+	procs["self"] = fakeProcess{cwd: "/s/runs/x", cgroup: "0::/microvm/x\n"}
+	for pid, p := range procs {
+		if err := os.MkdirAll(filepath.Join(proc, pid), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(p.cwd, filepath.Join(proc, pid, "cwd")); err != nil {
+			t.Fatal(err)
+		}
+		if p.cgroup != "" {
+			if err := os.WriteFile(filepath.Join(proc, pid, "cgroup"), []byte(p.cgroup), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return proc
 }
 
 func TestHostStatsRootlessHasNoJailedUID(t *testing.T) {
@@ -1199,15 +1238,9 @@ func TestProcessesUnder(t *testing.T) {
 	// A fake /proc: process 1 runs in a run folder, 2 in a jail, 3
 	// elsewhere, 4 next to (not inside) the runs folder; "self" is not a
 	// process.
-	proc := t.TempDir()
-	for pid, cwd := range map[string]string{"1": "/s/runs/r-1", "2": "/s/jail/firecracker/r-2/root", "3": "/home", "4": "/s/runs-old/x", "self": "/s/runs/x"} {
-		if err := os.MkdirAll(filepath.Join(proc, pid), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(cwd, filepath.Join(proc, pid, "cwd")); err != nil {
-			t.Fatal(err)
-		}
-	}
+	proc := fakeProc(t, map[string]fakeProcess{
+		"1": {cwd: "/s/runs/r-1"}, "2": {cwd: "/s/jail/firecracker/r-2/root"}, "3": {cwd: "/home"}, "4": {cwd: "/s/runs-old/x"},
+	})
 	h := &hostStats{procDir: proc}
 	if got := h.processesUnder(t.Context(), "/s/runs", "/s/jail"); got.GetN() != 2 || got.GetError() != "" {
 		t.Errorf("processesUnder = %v, want 2", got)
@@ -1218,6 +1251,31 @@ func TestProcessesUnder(t *testing.T) {
 	}
 	if _, _, err := h.memory(1); err == nil || strings.Contains(err.Error(), proc) {
 		t.Errorf("memory of a missing process: %v, want a reason without the path", err)
+	}
+}
+
+func TestProcessesInCgroup(t *testing.T) {
+	// A fake /proc of a jailer-mode host. A jailed Firecracker's working
+	// folder is its chroot's "/", so only the cgroup tells: 1 and 2 are
+	// in clones' cgroups (2 on a host with cgroup v1 controllers too), 3
+	// is in the parent itself, 4 in a cgroup whose name only starts with
+	// microvm, 5 elsewhere, 6 has no cgroup file (gone).
+	proc := fakeProc(t, map[string]fakeProcess{
+		"1": {cwd: "/", cgroup: "0::/microvm/r-0000000000000001\n"},
+		"2": {cwd: "/", cgroup: "12:pids:/user.slice\n1:name=systemd:/x\n0::/microvm/r-0000000000000002\n"},
+		"3": {cwd: "/", cgroup: "0::/microvm/\n"},
+		"4": {cwd: "/", cgroup: "0::/microvm-other/r-0000000000000004\n"},
+		"5": {cwd: "/s/jail/firecracker/x/root", cgroup: "0::/system.slice/sandboxd.service\n"},
+		"6": {cwd: "/"},
+	})
+	h := &hostStats{procDir: proc}
+	if got := h.processesInCgroup(t.Context(), "microvm"); got.GetN() != 2 || got.GetError() != "" {
+		t.Errorf("processesInCgroup = %v, want 2", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := h.processesInCgroup(ctx, "microvm"); !strings.HasPrefix(got.GetError(), "stopped") {
+		t.Errorf("processesInCgroup after its context ended = %v, want stopped", got)
 	}
 }
 

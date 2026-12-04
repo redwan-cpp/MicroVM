@@ -219,9 +219,51 @@ func countSubdirs(dir string) *daemonv1.Count {
 }
 
 // processesUnder counts the processes whose working folder is under one
-// of dirs. Processes it may not look at (another user's, in rootless
-// mode) are skipped: a rootless daemon's clones are all its own user's.
+// of dirs: how a rootless daemon finds its clones' Firecrackers, which
+// run in their run folders. Processes it may not look at (another
+// user's) are skipped: a rootless daemon's clones are all its own user's.
 func (h *hostStats) processesUnder(ctx context.Context, dirs ...string) *daemonv1.Count {
+	return h.countProcesses(ctx, func(pidDir string) bool {
+		cwd, err := os.Readlink(filepath.Join(pidDir, "cwd"))
+		if err != nil {
+			return false // gone, or not ours to look at
+		}
+		for _, d := range dirs {
+			if strings.HasPrefix(cwd, d+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// processesInCgroup counts the processes in a child cgroup of parent
+// (relative to the cgroup v2 root): how a jailer-mode daemon finds its
+// clones' Firecrackers. Their working folder says nothing, since the
+// jailer pivots each into its own chroot, where it reads as "/"; but
+// each stays in the cgroup the jailer made for it, microvm/<id>, which
+// /proc/<pid>/cgroup shows as "0::/microvm/<id>". The cgroup parent is
+// one per host, not per state folder, so this counts every jailer-mode
+// daemon's clones on the host, as the Cgroups count does.
+func (h *hostStats) processesInCgroup(ctx context.Context, parent string) *daemonv1.Count {
+	prefix := "0::/" + parent + "/"
+	return h.countProcesses(ctx, func(pidDir string) bool {
+		data, err := readSmall(filepath.Join(pidDir, "cgroup"), 16<<10)
+		if err != nil {
+			return false // gone
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, prefix) && len(line) > len(prefix) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// countProcesses counts the processes in /proc for which match, given
+// the process's folder there, says yes.
+func (h *hostStats) countProcesses(ctx context.Context, match func(pidDir string) bool) *daemonv1.Count {
 	entries, err := os.ReadDir(h.procDir)
 	if err != nil {
 		return &daemonv1.Count{Error: reason(err)}
@@ -234,15 +276,8 @@ func (h *hostStats) processesUnder(ctx context.Context, dirs ...string) *daemonv
 		if _, err := strconv.Atoi(e.Name()); err != nil {
 			continue // not a process
 		}
-		cwd, err := os.Readlink(filepath.Join(h.procDir, e.Name(), "cwd"))
-		if err != nil {
-			continue // gone, or not ours to look at
-		}
-		for _, d := range dirs {
-			if strings.HasPrefix(cwd, d+string(filepath.Separator)) {
-				n++
-				break
-			}
+		if match(filepath.Join(h.procDir, e.Name())) {
+			n++
 		}
 	}
 	return &daemonv1.Count{N: n}

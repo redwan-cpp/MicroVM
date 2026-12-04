@@ -41,6 +41,7 @@ import (
 	"github.com/redwan-cpp/MicroVM/internal/clone"
 	agentv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/agent/v1"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/jailer"
 	"github.com/redwan-cpp/MicroVM/internal/run"
 	"github.com/redwan-cpp/MicroVM/internal/snapshot"
 	"github.com/redwan-cpp/MicroVM/internal/state"
@@ -659,10 +660,14 @@ func (s *Server) HostStats(ctx context.Context, req *daemonv1.HostStatsRequest) 
 	defer h.mu.Unlock()
 	root := s.cfg.Store.Root()
 	resp := &daemonv1.HostStatsResponse{
-		At:                   timestamp(time.Now()),
-		FirecrackerProcesses: h.processesUnder(ctx, root.RunsDir(), root.JailDir()),
-		RunDirs:              countDir(root.RunsDir()),
-		JailDirs:             countDir(filepath.Join(root.JailDir(), "firecracker")),
+		At:       timestamp(time.Now()),
+		RunDirs:  countDir(root.RunsDir()),
+		JailDirs: countDir(filepath.Join(root.JailDir(), "firecracker")),
+	}
+	if s.cfg.Mode == clone.Jailer {
+		resp.FirecrackerProcesses = h.processesInCgroup(ctx, jailer.ParentCgroup)
+	} else {
+		resp.FirecrackerProcesses = h.processesUnder(ctx, root.RunsDir())
 	}
 	if dir, err := h.cgroupParent(); err != nil {
 		resp.Cgroups = &daemonv1.Count{Error: "no cgroup v2: " + reason(err)}

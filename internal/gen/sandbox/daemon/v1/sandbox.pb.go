@@ -1785,10 +1785,13 @@ type HostStatsResponse struct {
 	// clones are the daemon's live clones: each run whose clone is
 	// restored and not yet being destroyed.
 	Clones []*CloneStats `protobuf:"bytes,2,rep,name=clones,proto3" json:"clones,omitempty"`
-	// firecracker_processes counts the processes whose working folder is
-	// in the state folder's runs/ or jail/, where every clone's
-	// Firecracker runs, in whatever state its run is (also while it is
-	// restored or destroyed, and one the daemon lost track of).
+	// firecracker_processes counts the clones' Firecracker processes, in
+	// whatever state their runs are (also while one is restored or
+	// destroyed, and one the daemon lost track of). Rootless: the
+	// processes whose working folder is in the state folder's runs/.
+	// Jailer mode: the processes in a cgroup under microvm/ (a jailed
+	// Firecracker's working folder is its chroot's "/"); that cgroup
+	// folder is one per host, like cgroups below.
 	FirecrackerProcesses *Count `protobuf:"bytes,3,opt,name=firecracker_processes,json=firecrackerProcesses,proto3" json:"firecracker_processes,omitempty"`
 	// run_dirs counts the folders in runs/: one per rootless clone.
 	RunDirs *Count `protobuf:"bytes,4,opt,name=run_dirs,json=runDirs,proto3" json:"run_dirs,omitempty"`
