@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The page's JavaScript never turns text into markup: guest output is
@@ -235,4 +237,56 @@ func TestReplayServer(t *testing.T) {
 		`{"scenario":"demo1"}`); r.StatusCode != http.StatusNotFound && r.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("replay POST /api/run: %d, want nothing there", r.StatusCode)
 	}
+}
+
+// A connection that never sends a request must not hold up shutting
+// down: Run closes it after shutdownGrace and returns no error. Before,
+// Shutdown waited 5 s for it and Run failed with "context deadline
+// exceeded" (sandboxctl ui exited 1 on Ctrl-C).
+func TestShutdownWithAnIdleConnection(t *testing.T) {
+	// idleStop opens a connection to addr that never says a word, then
+	// stops the server with stop, and checks how long that took.
+	idleStop := func(t *testing.T, addr string, stop func()) {
+		t.Helper()
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()                //nolint:errcheck // test
+		time.Sleep(50 * time.Millisecond) // let the server accept it
+		start := time.Now()
+		stop()
+		if took := time.Since(start); took > shutdownGrace+2*time.Second {
+			t.Errorf("shutting down took %v, want about %v", took, shutdownGrace)
+		}
+	}
+	t.Run("replay", func(t *testing.T) {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := New(t.Context(), Options{Listener: lis, Replay: fixtureSession(t), Logger: log.New(io.Discard, "", 0)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- srv.Run(ctx) }()
+		idleStop(t, lis.Addr().String(), func() {
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("Run: %v, want a clean stop", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return")
+			}
+		})
+	})
+	t.Run("live", func(t *testing.T) {
+		e := newEnv(t, "")
+		e.client.CloseIdleConnections()
+		idleStop(t, strings.TrimPrefix(e.base, "http://"), e.stop) // e.stop fails the test if Run returns an error
+	})
 }

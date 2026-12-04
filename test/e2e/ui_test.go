@@ -365,7 +365,11 @@ func TestDemoUI(t *testing.T) {
 	}
 
 	// Stop the UI: the recording gets its end line.
+	// Like a browser tab that is closed: no connection is left open (the
+	// server copes with one that is, but need not wait for it).
 	stopStream()
+	pg.client.CloseIdleConnections()
+	http.DefaultClient.CloseIdleConnections()
 	if code := uiProc.stop(t, syscall.SIGINT); code != 0 {
 		t.Errorf("sandboxctl ui exited %d", code)
 	}
@@ -423,6 +427,7 @@ func TestDemoUI(t *testing.T) {
 	if code, _ := rp.get("/player.js"); code != http.StatusOK {
 		t.Errorf("the player: %d", code)
 	}
+	rp.client.CloseIdleConnections()
 	if code := replay.stop(t, syscall.SIGINT); code != 0 {
 		t.Errorf("sandboxctl ui --replay exited %d", code)
 	}

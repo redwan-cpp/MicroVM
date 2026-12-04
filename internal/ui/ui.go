@@ -56,6 +56,9 @@ const (
 	// stopWait is how long shutting down waits for running scenarios to
 	// end (sandboxd stops their runs when their calls end).
 	stopWait = 15 * time.Second
+	// shutdownGrace is how long shutting down lets open connections
+	// finish before it closes them.
+	shutdownGrace = time.Second
 )
 
 // Options configure New.
@@ -241,10 +244,18 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.live {
 		err = errors.Join(err, s.shutdownLive())
 	}
-	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Shutdown waits for every connection to go idle, and a connection
+	// that never sent a request (a browser's spare one, or an HTTP
+	// client's dial that lost a race) counts as busy for its first 5 s.
+	// Past shutdownGrace, close whatever is still open: a UI that is
+	// stopping has nothing left to say to it, and that is no error.
+	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	if e := srv.Shutdown(shutCtx); e != nil && !errors.Is(e, http.ErrServerClosed) {
-		err = errors.Join(err, fmt.Errorf("ui: shut down: %w", e))
+		if !errors.Is(e, context.DeadlineExceeded) {
+			err = errors.Join(err, fmt.Errorf("ui: shut down: %w", e))
+		}
+		_ = srv.Close()
 	}
 	return err
 }
