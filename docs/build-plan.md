@@ -73,6 +73,19 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 - [x] **Freeze the feature list**: new ideas go to "Later" below
 - [x] Learning doc 11 (the daemon and the life of one run)
 
+### Week 4b, part B: macOS on Apple Silicon (branch `macos-apple-silicon`)
+
+Part of the week-4b scope change (the demo page is part A, on its own branch). It starts with **B0, a feasibility spike on the user's M4**: does Firecracker run at all inside a Linux VM on Apple Silicon? The rest of B is built only if B0 passes. If it fails, ADR-0008 records the negative result with the failing step, the Mac uses the demo page's recordings only, live demos stay on the Linux desktop, and the rest of B goes to "Later".
+
+**B0: the spike**, built and checked on the x86_64 desktop (no aarch64 VM can run there; see each commit for what was checked):
+- [x] One architecture mapping, in shell (`scripts/lib/arch.sh`) and Go (`internal/arch`), with a test that they agree; an unknown architecture fails clearly. `microvm_file_arch` reads a file's architecture from its own header (ELF, or the arm64 kernel Image), and the fetch and build scripts check every download with it
+- [x] The aarch64 pins, each a literal SHA-256 next to the x86_64 one: Firecracker + jailer v1.17.0 (also checked against the release's SHA256SUMS), guest kernel 6.1.155 from Firecracker CI `v1.15/aarch64/` (an arm64 Image; trust on first use), Alpine 3.24.4 minirootfs; Go 1.27.4 for amd64 and arm64 (`scripts/linux/install-go.sh`); the Debian 13 arm64 image by SHA-512 (in the Lima template)
+- [x] `snapshot.BootArgs(arch)`, the one source of the kernel command line; `scripts/boot-vm.sh` keeps a copy that a test checks. aarch64: `keep_bootcon console=ttyS0 panic=1 nomodule init=/sbin/demo-init` (Firecracker's aarch64 guide; PSCI reboot, no i8042, no `pci=off`); x86_64 unchanged
+- [x] `contrib/lima/microvm.yaml` (vz, nested virtualization, Debian 13 arm64, 4 CPUs, 8 GiB, 30 GiB, no mounts, only 127.0.0.1:8090 forwarded); `limactl validate` passes with Lima 2.3.0 on Linux
+- [x] `scripts/macos/spike.sh` (bash 3.2, BSD tools, installs nothing on macOS), `scripts/macos/vm.sh`, `scripts/macos/setup.sh`, `scripts/linux/setup.sh` and `scripts/linux/check-kvm.sh` (no sudo); [docs/macos.md](macos.md), "Running the Mac spike". Tried here with stand-ins for the Mac's commands and for Lima, the "VM" being this desktop: all three checks pass
+- [ ] **The user runs `scripts/macos/spike.sh` on the M4** and pastes back its results file. Pending. The result goes here: commit, macOS version, chip, Lima version, the VM's kernel, Firecracker version, timings
+- [ ] ADR-0008: the spike's result, pass or fail (written after the run)
+
 ### Week 5: policy
 - [ ] Policy schema v1 (YAML, deny by default), validation with clear errors
 - [ ] Size classes, cgroup CPU and memory limits, timeout, output cap, pid limit
@@ -122,6 +135,7 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 | Snapshot restore is slow or fails | **Closed (wk 3):** a restore takes about 15–20 ms, rootless | Report cold-boot numbers only |
 | Snapshot paths collide between clones | **Closed (wk 3):** relative paths in every snapshot, one folder per clone ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) | Restore clones one at a time |
 | Jailer needs root on the demo machine | Open, mostly retired: the week-4 jailer code (per-clone UIDs, the log pipe, the scratch copy, the jailer-mode daemon) passed several manual root runs of `make e2e-jailer` on the dev machine on 2026-11-24 (restore 28.6–60.5 ms; Demo 1 with three jailed UIDs). It is not in CI, and `scripts/demo1.sh --jailer` has not been run end to end yet: do that before Demo 1 | Rootless mode, said out loud: `scripts/demo1.sh` prints "rootless mode (fallback)" ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) |
+| Nested Firecracker on Apple Silicon fails or is too slow (week 4b, part B) | Open: the B0 spike (`scripts/macos/spike.sh`) is built but not yet run on the M4. Nested virtualization needs an M3 or newer and macOS 15 or newer; it may fail at vCPU creation, the vGIC, or LoadSnapshot (Apple's cores have no architectural PMU), and macOS or Lima updates may change it, so every run records their versions. Nested times are labelled as such | Accept a negative result without sinking hours into it: ADR-0008 records it, the Mac shows recordings only, live demos stay on the Linux desktop, and the rest of part B goes to "Later" |
 | Networking takes too long | — | Keep networking off and say so in the report |
 | Scope creep | Freeze after week 4 | "Later" list |
 | Overclaiming security | [Threat model](threat-model.md), [SECURITY.md](../SECURITY.md) | State that it is not audited |
