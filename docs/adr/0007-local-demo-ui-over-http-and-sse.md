@@ -38,7 +38,7 @@ ADR-0002 made gRPC the only API style. A browser cannot speak gRPC over a Unix s
 - Recordings are evidence of what happened, not a mock-up: each run's audit hash ties it to the machine's log.
 
 **Bad:**
-- A new local control surface. Anyone who can read the printed address (the terminal, the shell history if it was copied there) can start runs as the user while the UI runs. Other local users can reach the port but not the token; a web page can reach the port but not the cookie, and the Host and Origin checks refuse it.
+- A new local control surface. Anyone who can read the printed address (the terminal, the shell history if it was copied there) can start runs as the user while the UI runs. Other local users can reach the port but not the token; a web page can reach the port but not the cookie, and the Host and Origin checks refuse it. The exception: browsers do not separate cookies by port, so a server on another 127.0.0.1 port that the browser opens receives the cookie (SameSite=Strict only stops other sites).
 - Plain HTTP on the loopback interface: no TLS, so the cookie cannot be `Secure` (browsers drop such a cookie on plain HTTP).
 - A recording holds guest output as captured; whoever gets the file sees it.
 - One more language in the repository (about 1,200 lines of JavaScript), checked by Go tests for its sinks but not linted or unit-tested on its own.
