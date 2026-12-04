@@ -327,6 +327,15 @@ func readMounts() (io.ReadCloser, error) { return os.Open("/proc/self/mounts") }
 // so it never deletes what a clone left behind: that stays for the
 // reconciler (week 7) or the cleanup commands in the README. Errors
 // (not empty, not there) are expected and ignored.
+//
+// A known race, accepted: the state lock allows one daemon per state
+// folder, so <jail>/firecracker is this daemon's alone, but the cgroup
+// parent microvm/ is one per host. If a second jailer-mode daemon (on
+// another state folder) starts a clone just as this one removes the
+// empty microvm/, its jailer can find the parent gone and fail to make
+// microvm/<id>. That one run fails with the jailer's error, and the next
+// run makes the parent again. The window is one rmdir at shutdown, so a
+// lock shared by all daemons on the host would not pay for itself.
 func removeEmptyDirs(dirs ...string) {
 	for _, d := range dirs {
 		_ = syscall.Rmdir(d)
