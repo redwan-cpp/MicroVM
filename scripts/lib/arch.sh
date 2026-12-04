@@ -43,28 +43,56 @@ microvm_goarch() {
   esac
 }
 
-# microvm_elf_arch FILE prints the architecture the program FILE is built
-# for (x86_64 or aarch64), read from its ELF header, so a script can check
-# that a program fits the machine it is meant for. Not an ELF file, or
-# another architecture: an error on stderr and status 1.
-microvm_elf_arch() {
-  local file="$1" header
-  # The first 20 bytes, as numbers: "\x7fELF" (127 69 76 70), then at
-  # offset 5 the byte order (1 = little-endian, as on both of ours), and at
-  # offsets 18-19 the machine: 62 is x86-64, 183 is AArch64.
-  header="$(od -An -tu1 -N20 -v "${file}" 2>/dev/null | tr -s ' \n' '  ')" || header=""
-  # shellcheck disable=SC2086 # split the numbers into $1..$20 on purpose
+# microvm_file_arch FILE prints the architecture FILE is built for (x86_64
+# or aarch64), read from the file's own first 64 bytes, so a script can
+# check that what it downloaded or built fits the machine it is meant for.
+# It knows the two kinds of file we use:
+#
+#   - a 64-bit little-endian ELF file: our programs (firecracker, jailer,
+#     sandbox-agent) and the x86_64 guest kernel (vmlinux);
+#   - an arm64 Linux boot "Image": the aarch64 guest kernel, which is not
+#     an ELF file (Firecracker boots only that format on aarch64).
+#
+# Anything else (another architecture, a 32-bit or big-endian ELF file, a
+# text file, a missing file): an error on stderr and status 1.
+#
+# The bytes are read with od, as decimal numbers, which works the same with
+# GNU and BSD od (and on bash 3.2).
+microvm_file_arch() {
+  local file="$1" header machine
+  header="$(od -An -tu1 -N64 -v "${file}" 2>/dev/null | tr -s ' \n' '  ')" || header=""
+  # shellcheck disable=SC2086 # split the numbers into $1..$64 on purpose
   set -- ${header}
-  if [[ $# -lt 20 || "$1 $2 $3 $4" != "127 69 76 70" || "$6" != "1" ]]; then
-    echo "error: ${file} is not a little-endian ELF program" >&2
+  if [[ $# -lt 64 ]]; then
+    echo "error: ${file} is neither an ELF file nor an arm64 kernel Image (missing or under 64 bytes)" >&2
     return 1
   fi
-  case "$((${19} + 256 * ${20}))" in
-    62) echo "x86_64" ;;
-    183) echo "aarch64" ;;
-    *)
-      echo "error: ${file} is built for ELF machine $((${19} + 256 * ${20})), neither x86_64 nor aarch64" >&2
+  # ELF: "\x7fELF" (127 69 76 70) at offset 0; at offset 4 the class (2 =
+  # 64-bit) and at offset 5 the byte order (1 = little-endian, as on both
+  # of ours); at offsets 18-19 the machine, little-endian: 62 is x86-64,
+  # 183 is AArch64.
+  if [[ "$1 $2 $3 $4" == "127 69 76 70" ]]; then
+    if [[ "$5 $6" != "2 1" ]]; then
+      echo "error: ${file} is an ELF file, but not a 64-bit little-endian one" >&2
       return 1
-      ;;
-  esac
+    fi
+    machine=$((${19} + 256 * ${20}))
+    case "${machine}" in
+      62) echo "x86_64" ;;
+      183) echo "aarch64" ;;
+      *)
+        echo "error: ${file} is built for ELF machine ${machine}, neither x86_64 (62) nor aarch64 (183)" >&2
+        return 1
+        ;;
+    esac
+    return 0
+  fi
+  # arm64 boot Image (the kernel's Documentation/arch/arm64/booting.rst):
+  # the magic "ARM\x64" (65 82 77 100) at offset 56.
+  if [[ "${57} ${58} ${59} ${60}" == "65 82 77 100" ]]; then
+    echo "aarch64"
+    return 0
+  fi
+  echo "error: ${file} is neither an ELF file nor an arm64 kernel Image" >&2
+  return 1
 }

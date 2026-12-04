@@ -57,8 +57,9 @@ DEST="${OUT}/rootfs.ext4"
 
 [[ -x "${AGENT}" ]] || { echo "error: no ${AGENT}. Run: make build (or make guest)" >&2; exit 1; }
 # An agent for another architecture would only fail inside the VM, at its
-# first start, with a puzzling error. Catch it here.
-agent_arch="$(microvm_elf_arch "${AGENT}")"
+# first start, with a puzzling error. Catch it here (microvm_file_arch
+# reads the program's ELF header).
+agent_arch="$(microvm_file_arch "${AGENT}")"
 if [[ "${agent_arch}" != "${ARCH}" ]]; then
   echo "error: ${AGENT} is built for ${agent_arch}, but this disk is for ${ARCH}." >&2
   echo "       Build one with GOARCH=$(microvm_goarch "${ARCH}") and pass it as AGENT=..." >&2
@@ -74,6 +75,16 @@ if [[ ! -f "${CACHE}/${TARBALL}" ]]; then
 fi
 echo "==> Checking the SHA-256 fingerprint"
 echo "${EXPECTED_SHA256}  ${CACHE}/${TARBALL}" | sha256sum --check --strict -
+# Alpine's one program, busybox (the shell and the basic tools), must be
+# built for ${ARCH} too: read its header straight out of the tarball.
+# (The whole file, about 1 MB: `| head -c 64` would cut tar off mid-write.)
+tar -xzOf "${CACHE}/${TARBALL}" ./bin/busybox >"${OUT}/.busybox"
+busybox_arch="$(microvm_file_arch "${OUT}/.busybox")" || busybox_arch="unknown"
+rm -f "${OUT}/.busybox"
+if [[ "${busybox_arch}" != "${ARCH}" ]]; then
+  echo "error: ${TARBALL} holds a busybox built for ${busybox_arch}, not ${ARCH}" >&2
+  exit 1
+fi
 
 # 2. Unpack it, add our init and the agent, and pack it into an ext4 image,
 #    all inside the user namespace. `mkfs.ext4 -d DIR` copies DIR into the

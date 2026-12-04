@@ -65,6 +65,15 @@ curl -fL --proto '=https' --tlsv1.2 -o "${WORK}/vmlinux" "${URL}"
 echo "==> Checking the SHA-256 fingerprint"
 echo "${EXPECTED_SHA256}  ${WORK}/vmlinux" | sha256sum --check --strict -
 
+# The kernel's own header must say ${ARCH} too: an ELF vmlinux on x86_64,
+# an arm64 boot Image on aarch64.
+kernel_arch="$(microvm_file_arch "${WORK}/vmlinux")"
+if [[ "${kernel_arch}" != "${ARCH}" ]]; then
+  echo "error: the downloaded kernel is built for ${kernel_arch}, not ${ARCH}" >&2
+  exit 1
+fi
+echo "==> The kernel is built for ${ARCH} (read from its header)"
+
 mkdir -p "${OUT}"
 install -m 0644 "${WORK}/vmlinux" "${DEST}"
 echo "${KERNEL_VERSION}" > "${OUT}/vmlinux.VERSION"

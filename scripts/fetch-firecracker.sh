@@ -42,9 +42,10 @@ TARBALL="firecracker-${VERSION}-${ARCH}.tgz"
 URL="https://github.com/firecracker-microvm/firecracker/releases/download/${VERSION}/${TARBALL}"
 
 # Already installed at this version, for this architecture? Then there's
-# nothing to do. (The architecture is read from the program itself.)
+# nothing to do. (The architecture is read from the program itself, by
+# microvm_file_arch in scripts/lib/arch.sh.)
 if [[ -x "${DEST}/firecracker" ]] && [[ "$(cat "${DEST}/VERSION" 2>/dev/null)" == "${VERSION}" ]] &&
-  [[ "$(microvm_elf_arch "${DEST}/firecracker" 2>/dev/null)" == "${ARCH}" ]]; then
+  [[ "$(microvm_file_arch "${DEST}/firecracker" 2>/dev/null)" == "${ARCH}" ]]; then
   echo "firecracker ${VERSION} (${ARCH}) is already installed in ${DEST}"
   exit 0
 fi
@@ -71,6 +72,18 @@ if [[ "$(grep -cE "  ${KEEP_PATTERN}" "${RELEASE_DIR}/SHA256SUMS")" -ne 3 ]]; th
   echo "error: expected 3 entries in SHA256SUMS for the files we keep" >&2
   exit 1
 fi
+
+# The fingerprints say these are the files we pinned; their own headers say
+# they are built for ${ARCH}. A wrong pin can then never install programs
+# that fail only when they first run.
+for prog in firecracker jailer; do
+  prog_arch="$(microvm_file_arch "${RELEASE_DIR}/${prog}-${VERSION}-${ARCH}")"
+  if [[ "${prog_arch}" != "${ARCH}" ]]; then
+    echo "error: ${prog}-${VERSION}-${ARCH} is built for ${prog_arch}, not ${ARCH}" >&2
+    exit 1
+  fi
+done
+echo "==> Both programs are built for ${ARCH} (read from their ELF headers)"
 
 mkdir -p "${DEST}"
 install -m 0755 "${RELEASE_DIR}/firecracker-${VERSION}-${ARCH}" "${DEST}/firecracker"

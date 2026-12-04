@@ -1,6 +1,7 @@
 package arch
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -104,10 +105,13 @@ func TestShellAgrees(t *testing.T) {
 	}
 }
 
-// TestShellELFArch checks microvm_elf_arch, which the scripts use to make
-// sure a program fits the architecture it is meant for: the test binary
-// itself is a program for this machine, and a text file is no program.
-func TestShellELFArch(t *testing.T) {
+// TestShellFileArch checks microvm_file_arch, which the scripts use to
+// make sure a program or a guest kernel fits the architecture it is meant
+// for. The test binary itself is a program for this machine. Headers made
+// here stand in for the other architecture's files, so every CI job checks
+// both: an x86_64 and an aarch64 ELF file, and an arm64 kernel Image (the
+// aarch64 guest kernel, which is not an ELF file).
+func TestShellFileArch(t *testing.T) {
 	host, err := Host()
 	if err != nil {
 		t.Skip(err)
@@ -116,12 +120,53 @@ func TestShellELFArch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := shellArch(t, "microvm_elf_arch", self); err != nil || got != string(host) {
-		t.Errorf("microvm_elf_arch on the test binary = %q, %v; want %q", got, err, host)
+	if got, err := shellArch(t, "microvm_file_arch", self); err != nil || got != string(host) {
+		t.Errorf("microvm_file_arch on the test binary = %q, %v; want %q", got, err, host)
 	}
-	for _, path := range []string{"arch.go", filepath.Join(t.TempDir(), "missing")} {
-		if got, err := shellArch(t, "microvm_elf_arch", path); err == nil {
-			t.Errorf("microvm_elf_arch %s = %q, want an error", path, got)
+
+	dir := t.TempDir()
+	// elf returns the first 64 bytes of an ELF file: class, byte order and
+	// machine as given.
+	elf := func(class, order byte, machine uint16) []byte {
+		h := make([]byte, 64)
+		copy(h, "\x7fELF")
+		h[4], h[5], h[6] = class, order, 1
+		binary.LittleEndian.PutUint16(h[18:], machine)
+		return h
+	}
+	// The arm64 boot Image header: its magic "ARM\x64" at offset 56.
+	image := make([]byte, 64)
+	copy(image[56:], "ARM\x64")
+
+	for _, tc := range []struct {
+		name   string
+		header []byte
+		want   string // "" means an error
+	}{
+		{"x86_64.elf", elf(2, 1, 62), "x86_64"},
+		{"aarch64.elf", elf(2, 1, 183), "aarch64"},
+		{"arm64.Image", image, "aarch64"},
+		{"riscv64.elf", elf(2, 1, 243), ""},
+		{"i386.elf", elf(1, 1, 3), ""},
+		{"bigendian.elf", elf(2, 2, 183), ""},
+		{"short.elf", elf(2, 1, 62)[:20], ""},
+		{"text", []byte(strings.Repeat("not a program at all. ", 4)), ""},
+	} {
+		path := filepath.Join(dir, tc.name)
+		if err := os.WriteFile(path, tc.header, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := shellArch(t, "microvm_file_arch", path)
+		switch {
+		case tc.want == "" && err == nil:
+			t.Errorf("microvm_file_arch %s = %q, want an error", tc.name, got)
+		case tc.want != "" && (err != nil || got != tc.want):
+			t.Errorf("microvm_file_arch %s = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+	for _, path := range []string{"arch.go", filepath.Join(dir, "missing")} {
+		if got, err := shellArch(t, "microvm_file_arch", path); err == nil {
+			t.Errorf("microvm_file_arch %s = %q, want an error", path, got)
 		}
 	}
 }
