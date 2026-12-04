@@ -47,14 +47,14 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+export MICROVM_VM="${VM}" # for vm.sh
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TEMPLATE="${REPO_ROOT}/contrib/lima/microvm.yaml"
 VM_SH="${REPO_ROOT}/scripts/macos/vm.sh"
-REPO_URL="https://github.com/redwan-cpp/MicroVM.git"
-# The first Lima with nestedVirtualization for vz (contrib/lima/microvm.yaml
-# says so too, as minimumLimaVersion).
-MIN_LIMA="1.0.0"
+# The Mac checks, the VM's start and the clone, shared with setup.sh.
+# shellcheck source=lib.sh
+. "${REPO_ROOT}/scripts/macos/lib.sh"
 
 # ---------------------------------------------------------------------------
 # What we learn, for the results file. Everything starts as "not reached".
@@ -184,29 +184,6 @@ write_results() {
 }
 trap write_results EXIT
 
-# version_ge A B: is version A (like 2.3.0, v1.0.0-rc.1) at least B?
-version_ge() {
-  local a="${1#v}" b="${2#v}" i x y
-  a="${a%%[!0-9.]*}"
-  b="${b%%[!0-9.]*}"
-  for i in 1 2 3; do
-    x="$(echo "${a}" | cut -d. -f"${i}")"
-    y="$(echo "${b}" | cut -d. -f"${i}")"
-    x="${x:-0}" y="${y:-0}"
-    if [[ "${x}" -gt "${y}" ]]; then return 0; fi
-    if [[ "${x}" -lt "${y}" ]]; then return 1; fi
-  done
-  return 0
-}
-
-# in_vm SCRIPT [ARG...]: run a bash script in the VM, in the VM user's
-# home folder (vm.sh is for commands in the repository).
-in_vm() {
-  local script="$1"
-  shift
-  limactl shell --workdir / "${VM}" /bin/bash -c "cd && ${script}" spike "$@"
-}
-
 # ---------------------------------------------------------------------------
 # Step 0: this Mac. Nothing is installed or changed here.
 # ---------------------------------------------------------------------------
@@ -214,75 +191,14 @@ say "MicroVM Mac spike (B0), $(date)"
 say ""
 say "==> Checking this Mac"
 mac_ok=1
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  say "FAIL: this is not macOS ($(uname -s)). On Linux, run make e2e instead."
-  exit 1
-fi
-MACOS="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
-CHIP="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown) ($(sysctl -n hw.model 2>/dev/null || echo unknown))"
-say "  macOS ${MACOS}, ${CHIP}, /bin/bash ${BASH_VERSION}"
-
-# Apple Silicon, M3 or newer, and not an Intel shell under Rosetta.
-if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != "1" ]]; then
-  say "  FAIL: this is not an Apple Silicon Mac; nested virtualization needs an M3 or newer"
-  mac_ok=0
-elif [[ "$(uname -m)" != "arm64" ]]; then
-  say "  FAIL: this shell runs as $(uname -m) (Rosetta); open a Terminal that runs natively"
-  mac_ok=0
-else
-  brand="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
-  generation=""
-  case "${brand}" in
-    "Apple M"[0-9]*)
-      generation="${brand#Apple M}"
-      generation="${generation%%[!0-9]*}"
-      ;;
-  esac
-  if [[ -z "${generation}" ]]; then
-    say "  FAIL: cannot tell the chip generation from '${brand}'; this needs an Apple M3 or newer"
-    mac_ok=0
-  elif [[ "${generation}" -lt 3 ]]; then
-    say "  FAIL: an M${generation} has no nested virtualization; it needs an Apple M3 or newer"
-    mac_ok=0
-  else
-    say "  PASS: Apple M${generation} (M3 or newer)"
-  fi
-fi
-
-macos_major="$(sw_vers -productVersion | cut -d. -f1)"
-if [[ "${macos_major}" -lt 15 ]]; then
-  say "  FAIL: macOS ${macos_major} is too old: nested virtualization needs macOS 15 or newer"
-  mac_ok=0
-else
-  say "  PASS: macOS ${macos_major} (15 or newer)"
-fi
-
-if ! command -v limactl >/dev/null 2>&1; then
-  LIMA_VERSION="not installed"
-  say "  FAIL: Lima is not installed. Install it with Homebrew, then run this again:"
-  say ""
-  say "      brew install lima"
-  say ""
-  say "  (No Homebrew yet? See https://brew.sh. This script never installs anything itself.)"
-  mac_ok=0
-else
-  LIMA_VERSION="$(limactl --version 2>/dev/null | awk '{print $NF}')"
-  if [[ ! "${LIMA_VERSION#v}" =~ ^[0-9]+\.[0-9]+ ]]; then
-    say "  NOTE: cannot read Lima's version ('${LIMA_VERSION}'); limactl validate will check it"
-  elif version_ge "${LIMA_VERSION}" "${MIN_LIMA}"; then
-    say "  PASS: Lima ${LIMA_VERSION} (${MIN_LIMA} or newer)"
-  else
-    say "  FAIL: Lima ${LIMA_VERSION} is too old: nestedVirtualization needs ${MIN_LIMA} or newer (brew upgrade lima)"
-    mac_ok=0
-  fi
-fi
+mac_checks || mac_ok=0
 
 STEP_SECS=0
 if ((!mac_ok)); then
-  verdict "this Mac (M3+, macOS 15+, Lima ${MIN_LIMA}+)" "FAIL"
+  verdict "this Mac (M3+, macOS 15+, Lima ${MICROVM_MIN_LIMA}+)" "FAIL"
   exit 1
 fi
-verdict "this Mac (M3+, macOS 15+, Lima ${MIN_LIMA}+)" "PASS"
+verdict "this Mac (M3+, macOS 15+, Lima ${MICROVM_MIN_LIMA}+)" "PASS"
 if ((CHECK_ONLY)); then
   say "This Mac can run the spike: scripts/macos/spike.sh"
   exit 0
@@ -291,32 +207,6 @@ fi
 # ---------------------------------------------------------------------------
 # Step 1: the Linux VM, created from the template or started.
 # ---------------------------------------------------------------------------
-vm_status() {
-  limactl list --format '{{.Name}} {{.Status}}' 2>/dev/null | awk -v name="${VM}" '$1 == name {print $2}'
-}
-
-vm_up() {
-  limactl validate "${TEMPLATE}" || return 1
-  case "$(vm_status)" in
-    "")
-      echo "Creating the Lima VM ${VM} from ${TEMPLATE}."
-      echo "The first start downloads Debian 13 (about 340 MB) and takes a few minutes."
-      limactl start --name="${VM}" --tty=false "${TEMPLATE}"
-      ;;
-    Running)
-      echo "The Lima VM ${VM} is already running; it is used as it is."
-      echo "(To start from scratch: limactl delete --force ${VM})"
-      ;;
-    Stopped)
-      echo "Starting the existing Lima VM ${VM}."
-      limactl start --tty=false "${VM}"
-      ;;
-    *)
-      echo "The Lima VM ${VM} is $(vm_status): see limactl list. To start from scratch: limactl delete --force ${VM}"
-      return 1
-      ;;
-  esac
-}
 run_step "Step 1: the Linux VM (Lima, vz, nested virtualization)" vm_up
 if [[ "${STEP_STATUS}" -ne 0 ]]; then
   verdict "Linux VM created or started" "FAIL"
@@ -337,18 +227,7 @@ say "  ${VM_INFO}"
 # ---------------------------------------------------------------------------
 # Step 2: the repository, cloned into the VM's own disk at REF.
 # ---------------------------------------------------------------------------
-# shellcheck disable=SC2016 # expanded in the VM
-clone='set -euo pipefail
-ref="$1" url="$2" repo="${HOME}/MicroVM"
-if [ ! -d "${repo}/.git" ]; then
-  echo "Cloning ${url} into ${repo} (the VM'"'"'s own disk)"
-  git clone --quiet "${url}" "${repo}"
-fi
-cd "${repo}"
-git fetch --quiet origin "${ref}"
-git checkout --quiet --detach FETCH_HEAD
-echo "commit: $(git log -1 --format="%h %cs %s")"'
-run_step "Step 2: clone the repository at ${REF} inside the VM" in_vm "${clone}" "${REF}" "${REPO_URL}"
+run_step "Step 2: clone the repository at ${REF} inside the VM" in_vm "${CLONE_SCRIPT}" "${REF}" "${MICROVM_REPO_URL}"
 VM_COMMIT="$(sed -n 's/^commit: //p' "${STEP_LOG}" | tail -n 1)"
 [[ -n "${VM_COMMIT}" ]] || VM_COMMIT="unknown"
 if [[ "${STEP_STATUS}" -ne 0 ]]; then
