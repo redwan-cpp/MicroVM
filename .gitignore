@@ -30,3 +30,6 @@ __pycache__/
 .vscode/
 *.swp
 .DS_Store
+
+# The Mac spike's results (scripts/macos/spike.sh): paste them back, never commit
+/spike-results/
