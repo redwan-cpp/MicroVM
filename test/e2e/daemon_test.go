@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	"github.com/redwan-cpp/MicroVM/internal/daemon"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/jailer"
 	"github.com/redwan-cpp/MicroVM/internal/snapshot"
 	"github.com/redwan-cpp/MicroVM/internal/state"
 )
@@ -248,15 +250,28 @@ func checkPsAndLogs(t *testing.T, client daemonv1.SandboxServiceClient, results 
 	}
 }
 
-// firecrackersIn lists the Firecracker processes whose working folder is
-// under dir (each clone's Firecracker runs in its run folder or chroot).
+// firecrackersIn lists the clones' Firecracker processes: rootless, those
+// whose working folder is under dir (each runs in its run folder); jailed,
+// those in a cgroup under microvm/ (the jailer pivots each into its own
+// chroot, so its working folder reads as "/"). That cgroup folder is one
+// per host, so a jailed Firecracker of another state folder counts too.
 func firecrackersIn(dir string) []string {
 	var found []string
 	procs, _ := os.ReadDir("/proc")
 	for _, p := range procs {
-		cwd, err := os.Readlink(filepath.Join("/proc", p.Name(), "cwd"))
-		if err == nil && strings.HasPrefix(cwd, dir) {
+		if _, err := strconv.Atoi(p.Name()); err != nil {
+			continue // not a process
+		}
+		if cwd, err := os.Readlink(filepath.Join("/proc", p.Name(), "cwd")); err == nil && strings.HasPrefix(cwd, dir+"/") {
 			found = append(found, p.Name()+" in "+cwd)
+			continue
+		}
+		cgroup, _ := os.ReadFile(filepath.Join("/proc", p.Name(), "cgroup")) //nolint:gosec // G304: /proc
+		for _, line := range strings.Split(string(cgroup), "\n") {
+			if rest, ok := strings.CutPrefix(line, "0::/"+jailer.ParentCgroup+"/"); ok && rest != "" {
+				found = append(found, p.Name()+" in the cgroup "+jailer.ParentCgroup+"/"+rest)
+				break
+			}
 		}
 	}
 	return found

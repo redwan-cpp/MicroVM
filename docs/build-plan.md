@@ -7,6 +7,8 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 
 > **Feature freeze after week 4 (Demo 1).** New ideas go to the "Later" list at the bottom, not into the current week.
 
+> **Scope change 2026-11-24, approved by the user:** Parts A and B only (demo GUI; macOS on Apple Silicon M3+), to present the project from the user's M4 MacBook. They are [week 4b](#week-4b-demo-page-and-macos-scope-change) below; nothing else enters 4b.
+
 ## Milestones
 
 | Week | Milestone | Done when | Tag |
@@ -69,13 +71,28 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 - [x] Firecracker's log bounded: a FIFO drained into a 64 KiB ring buffer (week-3 risk); one jailed UID per clone, 70000 + slot (ADR-0005)
 - [x] Demo script (`make demo1`, `scripts/demo1.sh [--jailer]`) and Demo 1 as a test (`make e2e`; jailer mode in `make e2e-jailer`). On the dev machine, rootless: three clones at once in about 0.65 s wall time, each restore about 18–23 ms, mount about 4 ms, destroy 50–140 ms (Firecracker's own exit, three at once)
 - [x] The root run of `make e2e-jailer` (now also Demo 1 through a jailer-mode daemon), by the user on 2026-11-24, several times, binaries built from 9245d10: `TestJailerRestore` (all subtests) and `TestJailerDemo1` passed every time: three jailed clones as UIDs 70000-70002, each in its own cgroup, all exit 0, about 2.2 s wall time for three 2 s commands, per-clone restores 40–48 ms (latest log: 46.7–47.4 ms, destroy 59–127 ms), no jail, cgroup or root-owned file left
-- [ ] `scripts/demo1.sh --jailer` end to end, by the user (it cannot run here); then tag `v0.1.0` (the user pushes tags)
+- [x] `scripts/demo1.sh --jailer`, run by the user on 2026-11-25 (it cannot run here; its follow-ups are the next item); week 4 merged into main and tagged `v0.1.0` (8f86c70)
+- [x] Follow-ups from the user's first `scripts/demo1.sh --jailer` run (2026-11-25): the jailer's empty shared parents (`jail/firecracker/` and the cgroup `microvm/`) no longer remain after a clean run, since the jailer-mode daemon removes them on shutdown once they are empty; step 9 lists only clone cgroups (`find … -mindepth 1 -maxdepth 1 -type d`, "no clone cgroups left"), not the parent's control files; `make guest` replaces the read-only (0444) root disk without asking (`mv -f`)
 - [x] **Freeze the feature list**: new ideas go to "Later" below
 - [x] Learning doc 11 (the daemon and the life of one run)
 
-### Week 4b, part B: macOS on Apple Silicon (branch `macos-apple-silicon`)
+### Week 4b: demo page and macOS (scope change)
 
-Part of the week-4b scope change (the demo page is part A, on its own branch). It starts with **B0, a feasibility spike on the user's M4**: does Firecracker run at all inside a Linux VM on Apple Silicon? The rest of B is built only if B0 passes. If it fails, ADR-0008 records the negative result with the failing step, the Mac uses the demo page's recordings only, live demos stay on the Linux desktop, and the rest of B goes to "Later".
+The scope change above, in two parts, two branches and two pull requests, **merged in this order: A, then B** (B's Mac checklist uses `make demo-ui`; B takes A in by merging `main`, so its history stays as reviewed). Cost: about 12 h for A and 10–14 h for B, roughly two plan-weeks of budget. On 2026-11-25 the calendar is in week 3 while weeks 0–4 are built, so 4b uses that slack and **no later week moves**. If 4b overruns, the week-11 items (Prometheus metrics, policy-parser fuzzing) go to "Later" first. `v0.1.0` was tagged from week 4, not after 4b.
+
+**Part A: the demo page, `sandboxctl ui` (branch `demo-gui`), built and tested on the Linux desktop**
+- [x] Snapshot manifest format 3: the architecture (a store made on another one is refused), the guest kernel's release, and the cold boot measured by `make snapshots`; a format-2 store asks for `make snapshots`
+- [x] sandboxd: `Info` (mode, versions, architecture, limits, whether the host is a VM, each class with its cold boot) and `HostStats` (each clone's PID, RSS and PSS; processes, run folders, jails, cgroups), additive; `run_id` in every state change, `jailed_uid` in `RunInfo`
+- [x] `sandboxctl ui` ([ADR-0007](adr/0007-local-demo-ui-over-http-and-sse.md)): scenario buttons (Demo 1, hostile code, a fork bomb, an output flood, a custom `sh -c` line), one lane per clone, host, audit, timing and history panels; HTTP + SSE, loopback only, token cookie, Host and Origin checks, strict CSP; guest output as text only (threat model T13)
+- [x] `--record`, `--replay` and `sandboxctl ui export` (one self-contained HTML file with a hash CSP); replay always says RECORDING
+- [x] `make demo-ui` (`scripts/demo-ui.sh [--jailer] [--record FILE]`); the UI flow in `make e2e` (`TestDemoUI`); CI on x86_64 and arm64
+- [x] ADR-0007, threat model (boundary 5, T13), the UI section in learning doc 11, README "Showing the demo", CHANGELOG
+- [ ] `scripts/demo-ui.sh --jailer`, by the user (it needs sudo; here only its build-and-explain path without root was checked)
+- Found while building it, on the "Later" list: an output flood that never ends runs until its timeout (the honest agent stops sending at the cap and keeps the command running, and the host waits); a fork bomb can take the guest agent down with it within a second (out of memory, or unable to start a thread; about 1 run in 10 at a 1 s or a 0.5 s timeout): the run FAILED instead of TIMED_OUT, still contained in the clone. The page's flood writes 50 MB and ends; its fork bomb has a 1 s timeout and is captioned for both outcomes
+
+**Part B: macOS on Apple Silicon (branch `macos-apple-silicon`)**
+
+Built from `main` at 8f86c70, before part A merged; it took part A in later by merging `main` (40e8460). It starts with **B0, a feasibility spike on the user's M4**: does Firecracker run at all inside a Linux VM on Apple Silicon? The rest of B is built only if B0 passes. If it fails, ADR-0008 records the negative result with the failing step, the Mac uses the demo page's recordings only, live demos stay on the Linux desktop, and the rest of B goes to "Later".
 
 **B0: the spike**, built and checked on the x86_64 desktop (no aarch64 VM can run there; see each commit for what was checked):
 - [x] One architecture mapping, in shell (`scripts/lib/arch.sh`) and Go (`internal/arch`), with a test that they agree; an unknown architecture fails clearly. `microvm_file_arch` reads a file's architecture from its own header (ELF, or the arm64 kernel Image), and the fetch and build scripts check every download with it
@@ -122,7 +139,7 @@ Part of the week-4b scope change (the demo page is part A, on its own branch). I
 
 ### Week 12: design and presentation
 - [ ] `docs/design/multi-host.md`: Stage 2 on paper (worker registry, memory-aware scheduler)
-- [ ] README: diagrams, quickstart, recorded demo, benchmark table
+- [ ] README: diagrams, quickstart, recorded demo, benchmark table (the export tool was delivered in 4b; re-record in week 12 with the final system)
 
 ### Week 13: **Final**
 - [ ] Final report and demo; tag `v1.0.0`
@@ -134,10 +151,10 @@ Part of the week-4b scope change (the demo page is part A, on its own branch). I
 | KVM missing on the host | **Closed (wk 0):** KVM, nested virtualization and vhost-vsock all work | — |
 | Snapshot restore is slow or fails | **Closed (wk 3):** a restore takes about 15–20 ms, rootless | Report cold-boot numbers only |
 | Snapshot paths collide between clones | **Closed (wk 3):** relative paths in every snapshot, one folder per clone ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) | Restore clones one at a time |
-| Jailer needs root on the demo machine | Open, mostly retired: the week-4 jailer code (per-clone UIDs, the log pipe, the scratch copy, the jailer-mode daemon) passed several manual root runs of `make e2e-jailer` on the dev machine on 2026-11-24 (restore 28.6–60.5 ms; Demo 1 with three jailed UIDs). It is not in CI, and `scripts/demo1.sh --jailer` has not been run end to end yet: do that before Demo 1 | Rootless mode, said out loud: `scripts/demo1.sh` prints "rootless mode (fallback)" ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) |
+| Jailer needs root on the demo machine | Open, mostly retired: the week-4 jailer code (per-clone UIDs, the log pipe, the scratch copy, the jailer-mode daemon) passed several manual root runs of `make e2e-jailer` on the dev machine on 2026-11-24 (restore 28.6–60.5 ms; Demo 1 with three jailed UIDs), and the user ran `scripts/demo1.sh --jailer` on 2026-11-25. It is not in CI | Rootless mode, said out loud: `scripts/demo1.sh` prints "rootless mode (fallback)" ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) |
 | Nested Firecracker on Apple Silicon fails or is too slow (week 4b, part B) | Open: the B0 spike (`scripts/macos/spike.sh`) is built but not yet run on the M4. Nested virtualization needs an M3 or newer and macOS 15 or newer; it may fail at vCPU creation, the vGIC, or LoadSnapshot (Apple's cores have no architectural PMU), and macOS or Lima updates may change it, so every run records their versions. Nested times are labelled as such | Accept a negative result without sinking hours into it: ADR-0008 records it, the Mac shows recordings only, live demos stay on the Linux desktop, and the rest of part B goes to "Later" |
 | Networking takes too long | — | Keep networking off and say so in the report |
-| Scope creep | Freeze after week 4 | "Later" list |
+| Scope creep | Freeze after week 4. One approved change since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack; anything new found during 4b goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
 | Overclaiming security | [Threat model](threat-model.md), [SECURITY.md](../SECURITY.md) | State that it is not audited |
 
 ## Hour log
@@ -145,6 +162,7 @@ Part of the week-4b scope change (the demo page is part A, on its own branch). I
 | Week | Hours | Notes |
 |------|-------|-------|
 | 0 | | |
+| 4b-A | 1.0 | The demo page (`sandboxctl ui`), wall-clock time of the build in two sittings (2026-11-25 08:29–09:01, 2026-11-27 18:56–19:25), checks and the sample recording included; within the 12 h budget of part A, so the week-11 items stay |
 
 ## Later (after the freeze)
 - Anchor the audit log's newest hash outside the file (for example in a second file root keeps, or a remote log), so removing the newest records or rewriting the whole chain is detected too (threat model T11)
@@ -156,3 +174,7 @@ Part of the week-4b scope change (the demo page is part A, on its own branch). I
 - Lazy memory loading with userfaultfd (UFFD) for faster restores
 - Our own minimal guest kernel config
 - Stage 2 multi-host prototype (worker registry and scheduler)
+- Stop a never-ending output flood at its cap: with an honest agent (which sends exactly the cap, then drops the rest and keeps the command running) the host keeps waiting, so the run ends only at its timeout (TIMED_OUT, `output_truncated` set) instead of OUTPUT_TRUNCATED; `agentclient` would stop the call once the cap is full (week 4b finding)
+- Keep the guest agent alive under a fork bomb (out of the OOM killer's reach with `oom_score_adj`, and able to start its threads, or the command's processes limited), so the run ends TIMED_OUT, not with a dead agent (FAILED; still contained in the clone) (week 4b finding)
+- Serve the demo page to other machines (`--allow-remote`), dropped from 4b: a remote audience gets an exported recording
+- The demo page for runs started elsewhere in real time (today they appear in its history within a second, without their output)

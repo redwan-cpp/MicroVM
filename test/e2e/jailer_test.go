@@ -408,9 +408,14 @@ func TestJailerDemo1(t *testing.T) {
 			t.Logf("run %s: Firecracker pid %d, UID %d, cgroup %s", r.GetRunId(), pid, uid, cg)
 		}
 	}
+	// What sandboxd reports about them (the UI's host panel): three
+	// Firecracker processes, each with a jailed UID of its own and real
+	// memory figures, in three jails and three cgroups.
+	checkHostStats(ctx, t, client, 3)
 	out := <-done
 	checkDemo1(t, out.results, out.errs, out.wall, daemonv1.Mode_MODE_JAILER)
 	checkPsAndLogs(t, client, out.results)
+	checkHostStats(ctx, t, client, 0)
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(ctx, daemon.ShutdownTimeout)
 	defer cancelShutdown()
@@ -440,6 +445,54 @@ func TestJailerDemo1(t *testing.T) {
 		if !slices.Contains(rootOwnedBefore, path) {
 			t.Errorf("the test left a root-owned file outside jail/: %s; remove it with: sudo rm -rf %s", path, path)
 		}
+	}
+}
+
+// checkHostStats waits up to 10 s for HostStats to report n jailed clones,
+// and checks what it says about them: n Firecracker processes, jail
+// folders and cgroups (the cgroup folder is one per host: the test
+// expects no other jailer-mode daemon), each clone with a jailed UID of
+// its own and its RSS and PSS.
+func checkHostStats(ctx context.Context, t *testing.T, client daemonv1.SandboxServiceClient, n int) {
+	t.Helper()
+	var stats *daemonv1.HostStatsResponse
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		stats, err = client.HostStats(ctx, &daemonv1.HostStatsRequest{})
+		if err != nil {
+			t.Fatalf("HostStats: %v", err)
+		}
+		if len(stats.GetClones()) == n && int(stats.GetFirecrackerProcesses().GetN()) == n &&
+			int(stats.GetJailDirs().GetN()) == n && int(stats.GetCgroups().GetN()) == n {
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for name, c := range map[string]*daemonv1.Count{
+		"Firecracker processes": stats.GetFirecrackerProcesses(), "jail folders": stats.GetJailDirs(), "cgroups": stats.GetCgroups(),
+	} {
+		if int(c.GetN()) != n || c.GetError() != "" {
+			t.Errorf("HostStats: %s %v, want %d", name, c, n)
+		}
+	}
+	if len(stats.GetClones()) != n {
+		t.Errorf("HostStats: %d clones, want %d", len(stats.GetClones()), n)
+	}
+	uids := map[uint32]bool{}
+	for _, c := range stats.GetClones() {
+		if c.GetJailedUid() < jailer.DefaultUID || uids[c.GetJailedUid()] {
+			t.Errorf("HostStats: clone %s has jailed UID %d, want one of its own from %d up", c.GetRunId(), c.GetJailedUid(), jailer.DefaultUID)
+		}
+		uids[c.GetJailedUid()] = true
+		if c.GetMemoryError() != "" || c.GetRssBytes() == 0 || c.GetPssBytes() == 0 || c.GetPssBytes() > c.GetRssBytes() {
+			t.Errorf("HostStats: clone %s: RSS %d, PSS %d, error %q; want real figures", c.GetRunId(), c.GetRssBytes(), c.GetPssBytes(), c.GetMemoryError())
+		}
+		t.Logf("HostStats: clone %s, Firecracker pid %d, UID %d, RSS %d KiB, PSS %d KiB",
+			c.GetRunId(), c.GetPid(), c.GetJailedUid(), c.GetRssBytes()>>10, c.GetPssBytes()>>10)
 	}
 }
 
