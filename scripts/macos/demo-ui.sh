@@ -171,18 +171,13 @@ if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN >/de
   exit 1
 fi
 
-say "==> The live demo page, in the Linux VM ${VM} (${MODE})"
-say "    The first start builds the programs and snapshots in the VM; that takes a while."
-status=0
-PID="$("${VM_SH}" /bin/bash -c "${IN_VM_START}" start ${PASS[@]+"${PASS[@]}"} </dev/null)" || status=$?
-if [[ "${status}" -ne 0 || -z "${PID}" ]]; then
-  say "FAIL: the page did not start in the VM (see above)" >&2
-  exit 1
-fi
-
+# The stop step runs on every way out once this point is reached: normal
+# end, Ctrl-C (also during the start, which takes a few seconds), TERM, and
+# HUP (the Terminal window closed). It must not depend on writing anywhere:
+# after the window closes, every write fails.
 STOPPED=0
 cleanup() {
-  set +e # after the window closes every write fails: the stop must still run
+  set +e # no failed write may abort the stop step
   trap '' INT TERM HUP PIPE # a second signal must not interrupt it either
   if ((STOPPED == 0)); then
     STOPPED=1
@@ -193,6 +188,20 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
+
+say "==> The live demo page, in the Linux VM ${VM} (${MODE})"
+say "    The first start builds the programs and snapshots in the VM; that takes a while."
+status=0
+PID="$("${VM_SH}" /bin/bash -c "${IN_VM_START}" start ${PASS[@]+"${PASS[@]}"} </dev/null)" || status=$?
+if [[ "${status}" -eq 3 ]]; then
+  # A page that was started before runs already: it is not ours to stop.
+  STOPPED=1
+  exit 1
+fi
+if [[ "${status}" -ne 0 || -z "${PID}" ]]; then
+  say "FAIL: the page did not start in the VM (see above)" >&2
+  exit 1
+fi
 
 # Follow the page's output. When its address appears, say that it opens on
 # this Mac too (Lima forwards the port); the address and its token are the
