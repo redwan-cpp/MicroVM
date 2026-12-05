@@ -84,9 +84,10 @@ case "${ARCH}" in
     BOOT_ARGS+=" i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd"
     ;;
   aarch64)
-    # As in Firecracker's guide for aarch64: keep_bootcon keeps the early
-    # console (Firecracker adds its earlycon= itself) after ttyS0 takes
-    # over. The guest reboots through PSCI, which Firecracker also treats as
+    # Our own choice, not yet checked against Firecracker's guide for
+    # aarch64; the exact command line will be recorded from the Mac spike.
+    # keep_bootcon keeps the early console (Firecracker adds its earlycon=
+    # itself) after ttyS0 takes over. The guest reboots through PSCI, which Firecracker also treats as
     # "exit". So no reboot=, no i8042 (there is none) and no pci=off (an
     # unknown option on arm64).
     BOOT_ARGS="keep_bootcon console=ttyS0 panic=1 nomodule init=/sbin/demo-init"

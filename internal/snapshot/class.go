@@ -65,8 +65,9 @@ const GuestCID = 3
 // is no PCI bus to search), and four i8042 flags that skip the keyboard
 // controller's slow probes.
 //
-// aarch64 follows Firecracker v1.17's getting-started guide for aarch64:
-// keep_bootcon in front of the serial console. Firecracker only creates
+// aarch64 is our own choice. It is not yet checked against Firecracker's
+// guide for aarch64; the exact command line will be recorded from the Mac
+// spike. keep_bootcon goes in front of the serial console. Firecracker only creates
 // the serial device when the command line names a console, and adds the
 // matching earlycon itself; keep_bootcon keeps that early console after
 // ttyS0 takes over. The guest reboots through PSCI (Firecracker's device
