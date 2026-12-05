@@ -122,6 +122,72 @@ To remove everything the spike made (the VM and its disk, under `~/.lima`):
 limactl delete --force microvm
 ```
 
+## Showing it live
+
+The demo page ([ADR-0007](adr/0007-local-demo-ui-over-http-and-sse.md),
+`make demo-ui` on Linux) runs inside the Linux VM, and you open it in a
+browser on the Mac. The Lima template forwards the VM's `127.0.0.1:8090`
+to the Mac's `127.0.0.1:8090`, and nothing else. Status: **built, not yet
+confirmed on a Mac** (checked on the Linux desktop with stand-ins for the
+Mac and for Lima).
+
+1. **Once, or after pulling a newer commit:** bring the VM's copy of the
+   repository up to date and build it there (the demo page came with part
+   A, so a VM made for the spike alone does not have it yet):
+
+   ```sh
+   scripts/macos/setup.sh
+   ```
+
+2. **Start the page** (rootless mode, as on Linux):
+
+   ```sh
+   scripts/macos/demo-ui.sh          # add --open to open it in your browser too
+   ```
+
+   It starts the VM if it is stopped, starts `scripts/demo-ui.sh` in the
+   VM (it builds what is missing, starts `sandboxd`, then `sandboxctl
+   ui` on `127.0.0.1:8090`) and shows its output. When the page is ready
+   it prints:
+
+   ```
+   ==> On this Mac, open: http://127.0.0.1:8090/?token=…
+   ```
+
+   Open that address in Safari or any browser on the Mac. The token is in
+   the address once: the page sets a cookie and moves to `/`, so the token
+   leaves the address bar before the projector shows it. A second browser
+   tab needs the printed address again (or the same browser, which keeps
+   the cookie).
+
+3. **Stop it:** press **Ctrl-C** in the Terminal where it runs. That stops
+   the page, then the daemon in the VM, and every clone is destroyed. If
+   the Terminal was closed, or the Mac slept and the connection dropped,
+   stop it from any Terminal:
+
+   ```sh
+   scripts/macos/demo-ui.sh --stop
+   ```
+
+   The VM keeps running afterwards; `limactl stop microvm` stops it.
+
+More:
+
+- `--jailer` runs the daemon in jailer mode in the VM (sudo there needs no
+  password); not tried yet.
+- `--record FILE` also records the session, into `FILE` in the VM's
+  repository (`~/MicroVM`). Copy it to the Mac with
+  `limactl copy microvm:MicroVM/FILE .`, or make one HTML file of it in
+  the VM first, `scripts/macos/vm.sh bin/sandboxctl ui export --from
+  FILE`, and copy that.
+- If port 8090 is already in use on the Mac, the script says by what and
+  stops; Lima can only forward the port if it is free.
+- The page's output is also in `guest/out/demo-ui-mac.log` in the VM.
+- The page in the VM listens on its own loopback only; the forwarding is
+  Lima's, to the Mac's loopback only, so other machines on your network
+  cannot reach it. The page's Host check accepts it unchanged, since the
+  address is `127.0.0.1:8090` on both sides.
+
 ## After the spike
 
 The rest of the Mac support is built only if the spike passes. Then
