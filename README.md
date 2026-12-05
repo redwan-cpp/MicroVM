@@ -135,7 +135,7 @@ sudo rm -f /run/sandboxd/sandboxd.sock               # a jailer-mode daemon's so
 
 - [Build plan](docs/build-plan.md): week-by-week tasks, risks, hour log
 - [Threat model](docs/threat-model.md): attacker, trust boundaries, mitigations
-- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md)
+- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft)
 - [Learning docs](docs/learn/README.md): how every part works, starting from zero with [the big picture](docs/learn/00-big-picture.md); the daemon and the life of one run, and the demo page, in [doc 11](docs/learn/11-the-daemon-and-a-run.md)
 
 ## Stack
