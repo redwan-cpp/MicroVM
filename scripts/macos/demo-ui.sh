@@ -12,8 +12,10 @@
 #   scripts/macos/demo-ui.sh --vm NAME        another Lima VM name (default microvm)
 #   scripts/macos/demo-ui.sh --check          only check this Mac (chip, macOS, Lima)
 #
-# Ctrl-C (or closing the Terminal window) stops the page, then the daemon,
-# and every clone is destroyed, as with make demo-ui on Linux. The page's
+# Ctrl-C, or closing the Terminal window, stops the page, then the daemon,
+# and every clone is destroyed, as with make demo-ui on Linux. If the stop
+# does not happen (the Mac sleeps, the shell is killed), --stop does it
+# later: the page keeps running in the VM until then. The page's
 # address carries its token once; the page then sets a cookie and sends
 # the browser on to / (ADR-0007). Only 127.0.0.1:8090 is forwarded
 # (contrib/lima/microvm.yaml), so the page always listens there.
@@ -23,7 +25,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 VM="${MICROVM_VM:-microvm}"
@@ -180,11 +182,13 @@ fi
 
 STOPPED=0
 cleanup() {
+  set +e # after the window closes every write fails: the stop must still run
+  trap '' INT TERM HUP PIPE # a second signal must not interrupt it either
   if ((STOPPED == 0)); then
     STOPPED=1
-    say ""
-    say "==> Stopping the page in the VM"
-    stop_in_vm || say "Stop it by hand: scripts/macos/demo-ui.sh --stop" >&2
+    say "" || true
+    say "==> Stopping the page in the VM" || true
+    stop_in_vm || say "Stop it by hand: scripts/macos/demo-ui.sh --stop" >&2 || true
   fi
 }
 trap cleanup EXIT
