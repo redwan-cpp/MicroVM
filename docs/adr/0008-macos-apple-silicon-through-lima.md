@@ -48,7 +48,7 @@ On an Apple M3 or newer with macOS 15 or newer, Apple's Virtualization framework
 ## Consequences
 
 **Good:**
-- The project runs on the presenter's own laptop, live, with the same code, the same tests and the same demo page as on Linux.
+- The project would run on the presenter's own laptop, live, with the same code, the same tests and the same demo page as on Linux, once the checklist in [docs/macos.md](../macos.md) passes.
 - The Linux VM is an extra boundary: a clone that escaped Firecracker would still be inside a VM on the Mac.
 - The arm64 port is useful beyond the Mac: any Linux arm64 host with KVM gets the same build (bare metal untested).
 
