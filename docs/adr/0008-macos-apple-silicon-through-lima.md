@@ -39,7 +39,7 @@ On an Apple M3 or newer with macOS 15 or newer, Apple's Virtualization framework
 | Firecracker | [pending: Firecracker version from the results file] |
 | Check 1: `/dev/kvm` in the VM, page size 4096 | [pending: PASS/FAIL and time from the results file] |
 | Check 2: cold boot (`make boot`) | [pending: PASS/FAIL, boot ms and time from the results file] |
-| Check 3: snapshot create and restore (`Spike|Restore`) | [pending: PASS/FAIL, restore ms and time from the results file] |
+| Check 3: snapshot create and restore (`Spike\|Restore`) | [pending: PASS/FAIL, restore ms and time from the results file] |
 | VMGenID in the aarch64 guest | [pending: VMGenID result from the results file] |
 | VM restarted once for group `kvm` | [pending: yes/no from the results file] |
 

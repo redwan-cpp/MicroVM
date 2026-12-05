@@ -1,9 +1,12 @@
 # MicroVM on a Mac (Apple Silicon)
 
-**Status: unverified.** Nothing on this page has run on a Mac yet. The
-first step is a feasibility spike (step B0 of the build plan). It finds out
-whether Firecracker works at all inside a Linux VM on Apple Silicon. Until
-the spike's results come back, this page only says how to run it.
+**Status: unverified, results pending.** The first step was a feasibility
+spike (step B0 of the build plan): does Firecracker work at all inside a
+Linux VM on Apple Silicon? The user ran it on their M4 and reported that
+it ran and worked; its results file, with the versions and timings, has
+not come back yet, so no Mac number is recorded here (see "Checklist
+results" below). Everything after the spike, the live demo page included,
+is built and checked on the Linux desktop only.
 
 ## How it works
 
@@ -188,12 +191,45 @@ More:
   cannot reach it. The page's Host check accepts it unchanged, since the
   address is `127.0.0.1:8090` on both sides.
 
-## After the spike
+## After the spike: the checklist
 
-The rest of the Mac support is built only if the spike passes. Then
-`scripts/macos/setup.sh` (already here: the same Mac checks, then it
-prepares the VM and runs `make firecracker build guest snapshots` in it)
-leads to a checklist: `scripts/macos/vm.sh make e2e`, `… make demo1`, and
-the jailer test, `… make e2e-jailer` (sudo inside the VM needs no
-password). The spike's result, pass or fail, goes into the build plan.
-Once it is known it is also recorded in an ADR (ADR-0008).
+`scripts/macos/setup.sh` runs the same Mac checks as the spike, brings the
+VM's copy of the repository to `macos-apple-silicon` (or `--ref`), and
+runs `make firecracker build guest snapshots` in it. Then, on the Mac:
+
+1. `scripts/macos/setup.sh`
+2. `scripts/macos/vm.sh make e2e`: the end-to-end tests on real microVMs,
+   the demo page's flow included
+3. `scripts/macos/vm.sh make demo1`: Demo 1
+4. `scripts/macos/vm.sh make e2e-jailer`: jailer mode (required; sudo in
+   the VM needs no password)
+5. `scripts/macos/demo-ui.sh`: the live demo page, opened in a browser on
+   the Mac, a scenario clicked, then Ctrl-C ("Showing it live" above)
+
+The results go into the table below, the build plan's week 4b entry and
+[ADR-0008](adr/0008-macos-apple-silicon-through-lima.md), which is a draft
+(status Proposed) until then.
+
+## Checklist results
+
+**Pending.** Nothing here is filled in until it comes from the results file
+or from the user's own run; no row is estimated. The spike's numbers come
+from `spike-results/spike-<time>.txt`.
+
+| | Result |
+|---|---|
+| Commit (on the Mac, and in the VM) | pending |
+| macOS version (and build) | pending |
+| Chip (and model) | pending |
+| Lima version | pending |
+| VM kernel | pending |
+| Firecracker version | pending |
+| Spike check 1: `/dev/kvm` in the VM, page size 4096 | pending (reported working; time pending) |
+| Spike check 2: cold boot, `make boot` | pending (reported working; boot ms and time pending) |
+| Spike check 3: snapshot create and restore, `Spike\|Restore` | pending (reported working; restore ms and time pending) |
+| VMGenID in the aarch64 guest | pending |
+| VM restarted once for group `kvm` | pending |
+| `scripts/macos/vm.sh make e2e` | pending |
+| `scripts/macos/vm.sh make demo1` | pending |
+| `scripts/macos/vm.sh make e2e-jailer` | pending |
+| `scripts/macos/demo-ui.sh`: page opens on the Mac, a scenario runs, Ctrl-C leaves nothing | pending |

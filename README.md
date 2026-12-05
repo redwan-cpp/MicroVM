@@ -4,7 +4,7 @@
 
 AI agents and scripts run code with our permissions, and one bad command can delete files or leak secrets. Containers share the host kernel, so a kernel bug can break out of them. Full VMs are safe but take seconds to start. MicroVM Sandbox gives **every run its own hardware-isolated microVM**. It restores the VM from a copy-on-write snapshot, applies a per-run policy (CPU, memory, files, network), runs the command and destroys everything afterwards.
 
-> **Status:** week 4 of 13, **Demo 1**. `sandboxd` restores a clone of a base snapshot for every `sandboxctl run` in about 20 ms (a cold boot takes about 80 ms to reach the agent), gives it its own scratch disk at `/work`, streams the command's output, destroys the clone and writes a hash-chained audit record. Three clones run at once from one snapshot, each seeing only its own writes (`make demo1`, and as a test in `make e2e`). Clones run rootless by default. Jailer mode (chroot, its own UID and cgroup per clone) needs root: several manual root runs of the jailer tests on the dev machine on 2026-11-24 passed, a jailed restore in 29–61 ms and Demo 1 through a jailer-mode daemon with three jailed UIDs; they are by hand, never in CI, and `scripts/demo1.sh --jailer` has not been run end to end yet ([ADR-0005](docs/adr/0005-rootless-and-jailer-modes.md)). The feature list is frozen, apart from week 4b: a demo page in the browser (`make demo-ui`, below) and, next, macOS on Apple Silicon; see the [build plan](docs/build-plan.md).
+> **Status:** week 4 of 13, **Demo 1**. `sandboxd` restores a clone of a base snapshot for every `sandboxctl run` in about 20 ms (a cold boot takes about 80 ms to reach the agent), gives it its own scratch disk at `/work`, streams the command's output, destroys the clone and writes a hash-chained audit record. Three clones run at once from one snapshot, each seeing only its own writes (`make demo1`, and as a test in `make e2e`). Clones run rootless by default. Jailer mode (chroot, its own UID and cgroup per clone) needs root: several manual root runs of the jailer tests on the dev machine on 2026-11-24 passed, a jailed restore in 29–61 ms and Demo 1 through a jailer-mode daemon with three jailed UIDs; they are by hand, never in CI, and `scripts/demo1.sh --jailer` has not been run end to end yet ([ADR-0005](docs/adr/0005-rootless-and-jailer-modes.md)). The feature list is frozen, apart from week 4b: a demo page in the browser (`make demo-ui`, below) and macOS on Apple Silicon through a Linux VM (in progress, [platforms](#platforms) below); see the [build plan](docs/build-plan.md).
 > **Security:** research and teaching project, **not audited**. See [SECURITY.md](SECURITY.md).
 
 ## How it works
@@ -58,6 +58,16 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 - **Live and recorded are never mixed up:** only the live page has the LIVE badge. A replay or an export always shows the RECORDING banner with the date and the machine's mode and kind, plays with the original timing (a speed-up is labelled), and runs nothing.
 - **Local only:** the page is served on a loopback address with a random token, which the browser keeps in a cookie; other hosts, other web pages and other local users cannot use it ([ADR-0007](docs/adr/0007-local-demo-ui-over-http-and-sse.md), threat model T13). One caveat: browsers do not separate cookies by port, so a page you open from another server on 127.0.0.1 (another local user's, say) gets the cookie sent to its server; SameSite=Strict only stops other sites. For another machine, send the export: it opens offline from `file://` in any browser.
 - Verified on the Linux x86_64 dev machine with KVM (rootless; `make e2e` runs the whole flow). Jailer mode needs the user's own `sudo` run.
+- **On a Mac** (Apple M3 or newer), the page runs in the Linux VM and opens in the Mac's browser: `scripts/macos/demo-ui.sh` ([docs/macos.md](docs/macos.md), "Showing it live"; not yet confirmed on a Mac).
+
+## Platforms
+
+| Platform | Status |
+|----------|--------|
+| Linux x86_64 with KVM | Verified: everything on this page, on the dev machine |
+| Linux arm64 (aarch64) with KVM | Builds and unit tests only (CI on `ubuntu-24.04-arm`); bare metal untested |
+| macOS, Apple M3 or newer, macOS 15 or newer | Through a Linux VM (Lima, nested virtualization; [docs/macos.md](docs/macos.md), [ADR-0008](docs/adr/0008-macos-apple-silicon-through-lima.md), a draft): **unverified** until the Mac checklist passes. The feasibility spike ran on an M4 and worked, as the user reported; its numbers are pending |
+| M1 or M2 Macs, Intel Macs, Windows | Not supported |
 
 ## Building from source
 
