@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -409,5 +410,28 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("timed out waiting")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// brokenWriter fails every write, as stdout does once the client is gone.
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("write |1: broken pipe") }
+
+func TestABrokenStdoutEndsTheSession(t *testing.T) {
+	inR, inW := io.Pipe()
+	defer inW.Close() //nolint:errcheck // test
+	srv := &Server{Runner: &sandboxrun.Runner{}, Version: "test"}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(t.Context(), inR, brokenWriter{}) }()
+	// stdin stays open: the failed write alone must end the session.
+	go func() { _, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve went on after stdout broke")
 	}
 }

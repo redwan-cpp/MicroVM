@@ -364,3 +364,108 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// TestMCPDroppedSession: the client goes away as a dropped SSH session
+// does (ssh -T: no terminal, so no SIGHUP): first nobody reads stdout and
+// stderr any more, then stdin ends. sandboxctl mcp must not die of
+// SIGPIPE: it ends cleanly, stops the daemon it started (SIGTERM, which
+// removes its socket), and the running clone is destroyed.
+func TestMCPDroppedSession(t *testing.T) {
+	a := findArtifacts(t)
+	sandboxctl := filepath.Join(a.repo, "bin", "sandboxctl")
+	if _, err := os.Stat(sandboxctl); err != nil {
+		t.Skipf("no %s (%v): run make build", sandboxctl, err)
+	}
+	root := newStateRoot(t, a)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	version := buildSmall(ctx, t, a, root)
+	socket := filepath.Join(root.Dir(), "drop.sock")
+
+	cmd := exec.Command(sandboxctl, "mcp", "--autostart", "--socket", socket, "--state-dir", root.Dir()) //nolint:gosec // G204: our own binary
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-waited:
+		default:
+			_ = cmd.Process.Kill()
+			<-waited
+		}
+	})
+	go func() { _, _ = io.Copy(io.Discard, stderr) }()
+	out := bufio.NewReader(stdout)
+	if _, err := fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"dropper"}}}`); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := out.ReadString('\n'); err != nil || !strings.Contains(line, `"id":1`) {
+		t.Fatalf("initialize: %q, %v", line, err)
+	}
+	if _, err := fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sandbox_run","arguments":{"command":"sleep 100","timeout_seconds":120}}}`); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until the run's clone exists.
+	cc, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.Close() //nolint:errcheck // test
+	api := daemonv1.NewSandboxServiceClient(cc)
+	waitFor(t, "the run to be RUNNING", func() bool {
+		l, err := api.List(ctx, &daemonv1.ListRequest{})
+		return err == nil && len(l.GetRuns()) == 1 && l.GetRuns()[0].GetState() == daemonv1.RunState_RUN_STATE_RUNNING
+	})
+
+	// The client goes away: stdout and stderr first, then stdin.
+	_ = stdout.Close()
+	_ = stderr.Close()
+	time.Sleep(200 * time.Millisecond)
+	_ = stdin.Close()
+	select {
+	case <-waited:
+	case <-time.After(30 * time.Second):
+		t.Fatal("sandboxctl mcp did not exit after its client went away")
+	}
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signaled() || ws.ExitStatus() != 0 {
+		t.Errorf("sandboxctl mcp ended with %v, want exit 0 (not a signal such as SIGPIPE)", cmd.ProcessState)
+	}
+
+	// The daemon it started got SIGTERM: it shut down, said so in its own
+	// log, and removed its socket.
+	logData, err := os.ReadFile(filepath.Join(root.Dir(), "sandboxd-autostart.log")) //nolint:gosec // G304: the test's own state folder
+	if err != nil || !strings.Contains(string(logData), "terminated: shutting down") || !strings.Contains(string(logData), "every clone destroyed") {
+		t.Errorf("the daemon's log (%v):\n%s", err, logData)
+	}
+	if info, err := os.Stat(filepath.Join(root.Dir(), "sandboxd-autostart.log")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the daemon's log: %v, %v; want mode 0600", info, err)
+	}
+	waitFor(t, "the socket to go", func() bool { _, err := os.Lstat(socket); return errors.Is(err, os.ErrNotExist) })
+	waitFor(t, "no sandboxd on this socket", func() bool {
+		out, _ := exec.Command("pgrep", "-f", socket).Output() //nolint:gosec // G204: a test's own path
+		return len(bytes.TrimSpace(out)) == 0
+	})
+	// The run was recorded (the caller went away: FAILED) and its clone
+	// destroyed.
+	if sum, err := audit.Verify(audit.Path(root.AuditDir())); err != nil || sum.Records != 1 {
+		t.Errorf("audit chain: %+v, %v; want 1 record", sum, err)
+	}
+	checkNothingLeft(t, root, version)
+}

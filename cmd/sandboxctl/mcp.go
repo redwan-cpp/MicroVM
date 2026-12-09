@@ -68,8 +68,14 @@ func (c *client) mcpCmd(args []string) int {
 	}
 	logger := log.New(c.env.stderr, "sandboxctl mcp: ", log.LstdFlags)
 
-	// SIGHUP too: a dropped SSH session (the Mac wrapper) ends the session
-	// cleanly, and a daemon it started is stopped.
+	// When the client goes away (it ends, or the Mac wrapper's SSH
+	// connection drops: with ssh -T there is no terminal, so no SIGHUP),
+	// stdin ends and writes to stdout and stderr fail with EPIPE. A Go
+	// program that writes to a broken fd 1 or 2 is killed by SIGPIPE,
+	// which would skip the cleanup below (stopping a daemon we started).
+	// Ignored, the writes just fail, and the session ends on EOF.
+	signal.Ignore(syscall.SIGPIPE)
+	// SIGHUP: a terminal that closes, when someone runs it by hand.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
@@ -158,27 +164,46 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 	if _, err := os.Stat(sandboxd); err != nil {
 		return nil, fmt.Errorf("--autostart: no sandboxd next to sandboxctl (%w); run make build", err)
 	}
-	args := []string{"serve", "--max-concurrent", "8"}
+	repo := filepath.Dir(binDir)
 	if stateDir == "" {
 		stateDir = getenv(state.EnvVar)
 	}
-	if stateDir != "" {
-		args = append(args, "--state-dir", stateDir)
+	if stateDir == "" {
+		stateDir = filepath.Join(repo, state.DefaultDir)
 	}
+	// The daemon runs in the repository, so a relative folder must be
+	// made absolute against ours first.
+	if stateDir, err = filepath.Abs(stateDir); err != nil {
+		return nil, fmt.Errorf("--autostart: %w", err)
+	}
+	args := []string{"serve", "--max-concurrent", "8", "--state-dir", stateDir}
 	if getenv("XDG_RUNTIME_DIR") == "" || socket != filepath.Join(getenv("XDG_RUNTIME_DIR"), "sandboxd", "sandboxd.sock") {
 		args = append(args, "--socket", socket)
 	}
-	// The daemon's default paths (guest/out/state, third_party/firecracker)
-	// are relative to the repository, the folder above bin/. Its output
-	// goes to our stderr: stdout is for JSON-RPC only.
+	// Its log goes to a file of its own, not to our stderr: when the
+	// client goes away, our stderr breaks, and the daemon must not die
+	// on its next log line (it would leave its socket, or hold the state
+	// folder's lock with nobody to stop it).
+	logFile, logPath, err := openAutostartLog(stateDir)
+	if err != nil {
+		return nil, fmt.Errorf("--autostart: %w", err)
+	}
+	defer logFile.Close() //nolint:errcheck // the child has its own copy
+	// The daemon's default paths (third_party/firecracker) are relative
+	// to the repository, the folder above bin/.
 	cmd := exec.Command(sandboxd, args...) //nolint:gosec // G204: our own binary, next to this one
-	cmd.Dir = filepath.Dir(binDir)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd.Dir = repo
+	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Stdin = nil
-	// Its own process group: a Ctrl-C meant for the client does not reach
-	// it; we stop it ourselves, so its runs end cleanly.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	logger.Printf("--autostart: starting %s %v in %s", sandboxd, args, cmd.Dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		// Its own process group: a Ctrl-C meant for the client does not
+		// reach it; we stop it ourselves, so its runs end cleanly.
+		Setpgid: true,
+		// If this process dies without stopping it (SIGKILL), the kernel
+		// sends it SIGTERM, and it shuts down as usual.
+		Pdeathsig: syscall.SIGTERM,
+	}
+	logger.Printf("--autostart: starting %s %v in %s; its log: %s", sandboxd, args, cmd.Dir, logPath)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("--autostart: %w", err)
 	}
@@ -221,7 +246,7 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			return nil, fmt.Errorf("--autostart: sandboxd ended before it answered (%w); its log is above (make snapshots first?)", err)
+			return nil, fmt.Errorf("--autostart: sandboxd ended before it answered (%w); see its log, %s (make snapshots first?)", err, logPath)
 		case <-ctx.Done():
 			stopIt()
 			return nil, fmt.Errorf("--autostart: %w", ctx.Err())
@@ -230,4 +255,30 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 	}
 	stopIt()
 	return nil, fmt.Errorf("--autostart: sandboxd did not answer at %s within %v", socket, autostartWait)
+}
+
+// autostartLogName is the autostarted daemon's log, in its state folder.
+const autostartLogName = "sandboxd-autostart.log"
+
+// maxAutostartLog bounds that log: it starts empty again when it has
+// grown past this.
+const maxAutostartLog = 1 << 20
+
+// openAutostartLog opens the autostarted daemon's log in stateDir
+// (created 0700 if missing): mode 0600, appended to, never through a
+// symlink, and emptied first when it is over maxAutostartLog.
+func openAutostartLog(stateDir string) (*os.File, string, error) {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return nil, "", err
+	}
+	path := filepath.Join(stateDir, autostartLogName)
+	flags := os.O_WRONLY | os.O_APPEND | os.O_CREATE | syscall.O_NOFOLLOW
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() > maxAutostartLog {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, flags, 0o600) //nolint:gosec // G304: a fixed name in the daemon's own state folder
+	if err != nil {
+		return nil, "", err
+	}
+	return f, path, nil
 }

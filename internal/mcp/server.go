@@ -73,8 +73,10 @@ type Server struct {
 	// them.
 	Log *log.Logger
 
-	out   io.Writer
-	outMu sync.Mutex
+	out    io.Writer
+	outMu  sync.Mutex
+	outErr bool               // a write to out failed: the client is gone
+	end    context.CancelFunc // ends the session
 
 	mu       sync.Mutex
 	label    string                        // the client label, from initialize
@@ -124,6 +126,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	ctx, cancelAll := context.WithCancel(ctx)
 	defer cancelAll()
+	s.end = cancelAll
 
 	lines := make(chan []byte)
 	readErr := make(chan error, 1)
@@ -215,8 +218,16 @@ func (s *Server) send(v any) {
 	}
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
+	if s.outErr {
+		return
+	}
 	if _, err := s.out.Write(append(data, '\n')); err != nil {
-		s.Log.Printf("mcp: write to stdout: %v", err)
+		// The client is gone (EPIPE, say): nobody reads the answers,
+		// so end the session and cancel its runs. (A failed log write
+		// to stderr is ignored: log.Logger drops its errors.)
+		s.outErr = true
+		s.Log.Printf("mcp: write to stdout failed, ending the session: %v", err)
+		s.end()
 	}
 }
 
