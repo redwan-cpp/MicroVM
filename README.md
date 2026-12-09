@@ -60,6 +60,10 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 - Verified on the Linux x86_64 dev machine with KVM (rootless; `make e2e` runs the whole flow). Jailer mode needs the user's own `sudo` run.
 - **On a Mac** (Apple M3 or newer), the page runs in the Linux VM and opens in the Mac's browser: `scripts/macos/demo-ui.sh` ([docs/macos.md](docs/macos.md), "Showing it live"; not yet confirmed on a Mac).
 
+### An AI agent in the sandbox
+
+`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run` and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
+
 ## Platforms
 
 | Platform | Status |
@@ -145,7 +149,8 @@ sudo rm -f /run/sandboxd/sandboxd.sock               # a jailer-mode daemon's so
 
 - [Build plan](docs/build-plan.md): week-by-week tasks, risks, hour log
 - [Threat model](docs/threat-model.md): attacker, trust boundaries, mitigations
-- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft)
+- [AI agents](docs/agents.md): connecting Claude Code through MCP, on Linux and on a Mac
+- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft) · [0009 AI agents in the sandbox](docs/adr/0009-agent-integration.md)
 - [Learning docs](docs/learn/README.md): how every part works, starting from zero with [the big picture](docs/learn/00-big-picture.md); the daemon and the life of one run, and the demo page, in [doc 11](docs/learn/11-the-daemon-and-a-run.md)
 
 ## Stack
