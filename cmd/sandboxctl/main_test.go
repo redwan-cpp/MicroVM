@@ -54,13 +54,20 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 
 func (f *fakeDaemon) List(_ context.Context, req *daemonv1.ListRequest) (*daemonv1.ListResponse, error) {
 	runs := []*daemonv1.RunInfo{{RunId: "r-00000000000000aa", State: daemonv1.RunState_RUN_STATE_RUNNING, SizeClass: "small",
-		Mode: daemonv1.Mode_MODE_JAILER, Argv: []string{"sleep", "9"}, CallerUid: 1000, CreatedAt: timestamppb.Now()}}
+		Mode: daemonv1.Mode_MODE_JAILER, Argv: []string{"sleep", "9"}, CallerUid: 1000, CreatedAt: timestamppb.Now(),
+		ClientClaimed: "mcp:claude-code"}}
 	if req.GetAll() {
 		runs = append(runs, &daemonv1.RunInfo{RunId: "r-00000000000000bb", State: daemonv1.RunState_RUN_STATE_DONE,
 			SizeClass: "medium", Mode: daemonv1.Mode_MODE_JAILER, Argv: []string{"true"}, CreatedAt: timestamppb.Now(),
 			Result: &daemonv1.RunResult{Outcome: daemonv1.Outcome_OUTCOME_EXITED, Exited: true}})
 	}
 	return &daemonv1.ListResponse{Runs: runs}, nil
+}
+
+func (f *fakeDaemon) Get(_ context.Context, req *daemonv1.GetRequest) (*daemonv1.GetResponse, error) {
+	return &daemonv1.GetResponse{Run: &daemonv1.RunInfo{RunId: req.GetRunId(), State: daemonv1.RunState_RUN_STATE_DONE,
+		SizeClass: "small", Mode: daemonv1.Mode_MODE_ROOTLESS, Argv: []string{"true"}, CallerUid: 1000, CreatedAt: timestamppb.Now(),
+		ClientClaimed: "evil\x1b[2J"}}, nil
 }
 
 func (f *fakeDaemon) Logs(_ context.Context, req *daemonv1.LogsRequest) (*daemonv1.LogsResponse, error) {
@@ -137,7 +144,7 @@ func TestRunExitCodesAndStreams(t *testing.T) {
 	}
 	r := fake.last
 	if r.GetSizeClass() != "medium" || r.GetTimeoutMs() != 1500 || r.GetMaxOutputBytes() != 64<<10 ||
-		r.GetEnv()["A"] != "b" || r.GetEnv()["C"] != "d=e" || string(r.GetStdin()) != "hello" {
+		r.GetEnv()["A"] != "b" || r.GetEnv()["C"] != "d=e" || string(r.GetStdin()) != "hello" || r.GetClient() != "cli" {
 		t.Errorf("request %v", r)
 	}
 }
@@ -292,6 +299,19 @@ func TestPsAndLogs(t *testing.T) {
 	}
 	if _, stdout, _ = sandboxctl(t, "", nil, "--socket", sock, "ps", "--all"); !strings.Contains(stdout, "EXITED 0") {
 		t.Errorf("ps --all:\n%s", stdout)
+	}
+	// The claimed label comes only after the real UID, marked as claimed;
+	// a run without one shows the UID alone.
+	if !strings.Contains(stdout, `uid 1000 · via "mcp:claude-code" (claimed)`) || !strings.Contains(stdout, "uid 0 ") {
+		t.Errorf("ps --all, the CALLER column:\n%s", stdout)
+	}
+	code, stdout, _ = sandboxctl(t, "", nil, "--socket", sock, "ps", "r-00000000000000bb")
+	if code != 0 || !strings.Contains(stdout, `caller   uid 1000 · via "evil\x1b[2J" (claimed)`) || strings.Contains(stdout, "\x1b") {
+		t.Errorf("ps RUN_ID: exit %d\n%q", code, stdout)
+	}
+	if code, _, stderr := sandboxctl(t, "", nil, "ps", "-h"); code != 0 || !strings.Contains(stderr, "self-reported") ||
+		!strings.Contains(stderr, "SO_PEERCRED") {
+		t.Errorf("ps -h: exit %d, %q", code, stderr)
 	}
 	code, stdout, stderr := sandboxctl(t, "", nil, "--socket", sock, "logs", "r-00000000000000bb")
 	if code != 0 || stdout != "out\n" || !strings.HasPrefix(stderr, "e\n") || !strings.Contains(stderr, "output cut") {

@@ -21,6 +21,9 @@ const (
 	maxTimeout = 10 * time.Minute
 	// maxStdin is the most --stdin may send (the daemon's ceiling).
 	maxStdin = 1<<20 - 64<<10
+	// clientLabel is the label `sandboxctl run` gives its runs
+	// (RunRequest.client): self-reported, shown after the caller's UID.
+	clientLabel = "cli"
 )
 
 // runOptions are the parsed flags of `sandboxctl run`.
@@ -129,6 +132,7 @@ func (o *runOptions) request(stdin io.Reader) (*daemonv1.RunRequest, error) {
 		SizeClass:      o.class,
 		TimeoutMs:      uint32(o.timeout.Milliseconds()), //nolint:gosec // G115: at most 10 minutes, checked above
 		MaxOutputBytes: o.maxOutput,
+		Client:         clientLabel,
 	}
 	if o.stdin {
 		data, err := io.ReadAll(io.LimitReader(stdin, maxStdin+1))
