@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 )
 
 // web holds the page: HTML, CSS and vanilla JavaScript, no build step,
@@ -82,7 +84,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 
 		if !s.hosts[strings.ToLower(r.Host)] {
-			plain(w, http.StatusForbidden, "this server answers only to "+s.hostPort+" (Host was "+clean(r.Host, 100)+")")
+			plain(w, http.StatusForbidden, "this server answers only to "+s.hostPort+" (Host was "+textsafe.Clean(r.Host, 100)+")")
 			return
 		}
 		if r.URL.Path == "/" && r.URL.Query().Has("token") {
@@ -106,11 +108,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if origin := r.Header.Get("Origin"); origin != "http://"+r.Host {
-				plain(w, http.StatusForbidden, "this request must come from the page itself (Origin "+clean(origin, 100)+")")
+				plain(w, http.StatusForbidden, "this request must come from the page itself (Origin "+textsafe.Clean(origin, 100)+")")
 				return
 			}
 			if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-				plain(w, http.StatusForbidden, "this request must come from the page itself (Sec-Fetch-Site "+clean(site, 40)+")")
+				plain(w, http.StatusForbidden, "this request must come from the page itself (Sec-Fetch-Site "+textsafe.Clean(site, 40)+")")
 				return
 			}
 			if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {

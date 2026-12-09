@@ -233,3 +233,7 @@ from `spike-results/spike-<time>.txt`.
 | `scripts/macos/vm.sh make demo1` | pending |
 | `scripts/macos/vm.sh make e2e-jailer` | pending |
 | `scripts/macos/demo-ui.sh`: page opens on the Mac, a scenario runs, Ctrl-C leaves nothing | pending |
+
+## An AI agent on the Mac
+
+Claude Code on the Mac can run the code it writes in the sandbox in the VM: `scripts/macos/mcp.sh` is its MCP server command (`--check` tests every piece first). It uses the demo page's daemon socket in the VM, so the page shows the agent's runs. Setup and the `claude mcp add` line: [agents.md](agents.md), "Connecting Claude Code on the Mac". Not yet run on a Mac: checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests.

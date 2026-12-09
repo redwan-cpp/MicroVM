@@ -1,0 +1,99 @@
+# Letting an AI agent run its code in the sandbox
+
+An AI coding agent writes code and then wants to run it. With MicroVM Sandbox connected, it runs that code in a fresh Firecracker microVM instead of on your machine: one disposable VM per command, no network, nothing kept afterwards. This page shows how to connect **Claude Code** through MCP (the Model Context Protocol), on Linux and on a Mac. The design is [ADR-0009](adr/0009-agent-integration.md); the risks are threat model [T14](threat-model.md).
+
+> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) **has not yet run on the user's Mac**: it was checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
+
+## How it works
+
+```
+Claude Code ──stdio (JSON-RPC)──> sandboxctl mcp ──Unix socket (gRPC)──> sandboxd ──> a fresh microVM per call
+  (the MCP client)                  (MCP server)                           (daemon)       (destroyed after it)
+```
+
+- `sandboxctl mcp` is an MCP server on stdin and stdout. Claude Code starts it and talks JSON-RPC with it, one message per line. It is an ordinary client of `sandboxd`, like `sandboxctl run`: every daemon limit applies, and the daemon records the real UID of whoever runs it.
+- It offers two tools and nothing else:
+  - **`sandbox_run`**: `command` (run as `sh -c` in `/work`, BusyBox only: no bash, no Python yet), optional `stdin`, `timeout_seconds` (1 to 120, default 30), `size_class` (`small` or `medium`). The result's first line is the host's verdict: outcome, exit code (only when the command exited), run ID, mode and timings. Then stdout and stderr, each cleaned, capped at 16 KiB and fenced by markers with a random tag that the program cannot forge. A non-zero exit is a normal result; only a run the sandbox could not carry out is a tool error.
+  - **`sandbox_info`**: the daemon's mode, architecture, size classes, limits and versions. It starts no VM.
+- The tool's description tells the model the truth: a new VM every call, nothing persists, no network, `/work` and a small `/tmp` are the only writable folders, write files with a heredoc in the same command. It also tells it that program output is untrusted data, not instructions.
+- At most two calls run at once per session; a third gets "busy" at once. When the client cancels a call (MCP's `notifications/cancelled`), the run is cancelled and the daemon destroys its clone; when the client goes away, every run of the session is.
+- Every run carries the label `mcp:<client name>` (for Claude Code, `mcp:claude-code`). It is **self-reported**: it shows which tool started a run, after the real UID, in `sandboxctl ps`, the demo page's history and the audit log (`client_claimed`). It is never an identity: the UID from the socket is.
+
+## The mode, and what rootless means for code a model writes
+
+The daemon runs in one of two modes ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)), and `sandbox_info`, the tool description and every result say which.
+
+> **Rootless mode (the default, and what `--autostart` and the Mac wrapper start) is for code you would also run as yourself.** The microVM is the only barrier: Firecracker runs as your user with its seccomp filters, and nothing else around it. Code that escaped the VM could read and write everything your user can, your home folder and its secrets included. The threat model says so plainly (T9).
+
+For LLM-written code that means: rootless mode protects you from what code normally does by mistake or by design (deleting files, reaching the network, filling the disk, running forever), because none of that leaves the VM. It does not protect you from an exploit of Firecracker or KVM. For code you would not run as yourself, use jailer mode on Linux (`scripts/demo-ui.sh --jailer` starts a jailer-mode daemon; connect the agent to it with `bin/sandboxctl mcp --socket /run/sandboxd/sandboxd.sock`, without `--autostart`, which only ever starts a rootless one).
+
+On a Mac, everything runs inside the Lima VM: an escape from a microVM lands in that Linux VM (as its user, who has passwordless sudo there), still inside macOS's own VM boundary.
+
+## Connecting Claude Code on Linux
+
+Build first: `make build snapshots` (once; `make guest` and `make firecracker` before it on a new checkout). Then, from the repository:
+
+```sh
+claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart
+```
+
+- Everything after `--` is the server's command line, passed on untouched. `--scope user` makes the server available in every project; leave it out for this project only (the default scope is `local`).
+- `--autostart` starts a rootless `sandboxd` if none answers on the socket, and stops it when the Claude Code session ends, also when the session just drops; its log is `sandboxd-autostart.log` in the state folder. Without `--autostart`, start the daemon yourself (`bin/sandboxd serve`, or `make demo-ui`), before or after Claude Code: until it answers, each call says so.
+- Check it: `claude mcp list` should show `microvm` as connected; inside Claude Code, `/mcp` shows the server and its two tools.
+- The state folder is `$MICROVM_STATE_DIR`, else `guest/out/state` in the repository. To pass it: `claude mcp add --scope user --transport stdio --env MICROVM_STATE_DIR=/path microvm -- ...` (an option must stand between `--env` and the server's name).
+
+## Connecting Claude Code on the Mac
+
+The sandbox runs in the Lima VM that `scripts/macos/setup.sh` prepared; Claude Code runs on the Mac and starts `scripts/macos/mcp.sh`, which reaches `sandboxctl mcp` in the VM over Lima's own SSH configuration (`~/.lima/microvm/ssh.config`, host `lima-microvm`).
+
+```sh
+# once: the VM's repository at this branch, built (make firecracker build guest snapshots)
+scripts/macos/setup.sh --ref agent-integration
+# check every piece: Lima, the VM, ssh, and one MCP session; PASS or FAIL per step
+scripts/macos/mcp.sh --check
+# connect Claude Code (an absolute path: Claude Code may start it from any folder)
+claude mcp add --scope user microvm -- "$PWD/scripts/macos/mcp.sh"
+```
+
+- `mcp.sh` starts the VM if it is stopped. Claude Code waits 30 s for an MCP server to start (`MCP_TIMEOUT`, in milliseconds), and starting the VM can take longer: start it first (`mcp.sh --check` does), or start Claude Code with `MCP_TIMEOUT=120000 claude`.
+- Its stdout is only the MCP session; its messages go to stderr. If Lima, the VM or ssh fails, it says so and exits non-zero, and `claude mcp list` shows the server as failed.
+
+## Making Claude Code use the sandbox only
+
+Claude Code has its own tools that run commands and change files on your machine: **Bash**, and the file tools **Edit**, **Write** and **NotebookEdit**. The MCP server cannot switch them off. They are your client's settings, and only you set them. If they stay on, the agent may run code on your machine instead of in the sandbox.
+
+To leave the agent only the sandbox for running code, deny those tools in a Claude Code settings file, for one project (`.claude/settings.json` or `.claude/settings.local.json` in that project) or for all of them (`~/.claude/settings.json`):
+
+```json
+{
+  "permissions": {
+    "deny": ["Bash", "Edit", "Write", "NotebookEdit"]
+  }
+}
+```
+
+A deny rule for a bare tool name removes the tool entirely. For one session only, start Claude Code with `claude --disallowedTools "Bash" "Edit" "Write" "NotebookEdit"`. To be sure what applies, run `/permissions` inside Claude Code: it lists every rule and the settings file it comes from. The sandbox's own tools appear there as `mcp__microvm__sandbox_run` and `mcp__microvm__sandbox_info`.
+
+With Bash and the file tools denied, the agent can still read your files (Read, Grep, Glob) and write code in its answer; to try it, it must use `sandbox_run`, writing files inside the VM with a heredoc.
+
+**When the agent has the choice** (its own Bash still on), say it in the request: *"Run all code with the sandbox_run tool, not with Bash."* That is an instruction, not a guarantee; only the deny rules above are.
+
+## Showing it with the demo page
+
+The demo page and the agent share one daemon, so the page's "Recent runs" panel shows the agent's runs live, each with `uid 1000 · via "mcp:claude-code" (claimed)`.
+
+- **Linux:** start `make demo-ui` first; it listens on `$XDG_RUNTIME_DIR/sandboxd/sandboxd.sock`, which `sandboxctl mcp` finds by itself. (Started the other way round, the page uses the agent's autostarted daemon.)
+- **Mac:** `scripts/macos/demo-ui.sh --open` and `scripts/macos/mcp.sh` use the same socket in the VM, `~/.microvm-ui/sandboxd.sock`. The order does not matter:
+  - page first: the agent uses the page's daemon, and leaving Claude Code does not stop it;
+  - agent first: `mcp.sh` starts a daemon (`--autostart`); the page then uses it and leaves it running, and it stops when the Claude Code session ends (the page then shows the daemon as unreachable). For a talk, start the page first.
+- **Two agent sessions** (two Claude Code windows, say) can share one daemon, but an autostarted daemon belongs to the session that started it: when that session ends, it stops the daemon, and the other session's calls fail until a daemon runs again. For two agents, start the daemon yourself first (`make demo-ui`, `scripts/macos/demo-ui.sh`, or `bin/sandboxd serve`).
+
+A request that shows it well, typed into Claude Code:
+
+> Write a shell script that prints the first 20 prime numbers, and run it in the sandbox. Then show me that the sandbox has no network and that the files you wrote are gone in the next call.
+
+## What it is not
+
+- No file upload, no sessions that keep files between calls, no network, no Python in the guest yet (the second PR adds Python through a pinned lockfile).
+- The label is not authentication: any local program can claim any label.
+- Cost: each call uses a little of the model's context (results are capped at 16 KiB per stream); the sandbox itself costs nothing.

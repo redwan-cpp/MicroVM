@@ -13,17 +13,40 @@ import (
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 	"github.com/redwan-cpp/MicroVM/internal/state"
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 	"github.com/redwan-cpp/MicroVM/internal/vmm"
 )
 
 // callTimeout bounds ps and logs.
 const callTimeout = 10 * time.Second
 
+// psUsage is `sandboxctl ps -h`.
+const psUsage = `usage: sandboxctl ps [--all] [RUN_ID]
+
+CALLER is the UID of the process that asked for the run, which the daemon
+takes from the socket (SO_PEERCRED): that is who called. A
+'via "NAME" (claimed)' after it is the label the calling tool gave itself
+(cli, ui, mcp:..., ask:...). It is self-reported: any caller may claim any
+label, so it is never an identity.
+
+`
+
+// caller shows who asked for a run: the UID from the socket, then the
+// self-reported label, if any, quoted and marked as claimed
+// (textsafe.Caller, which the demo page's history uses too).
+func caller(r *daemonv1.RunInfo) string {
+	return textsafe.Caller(r.GetCallerUid(), r.GetClientClaimed())
+}
+
 // ps is `sandboxctl ps [--all] [RUN_ID]`: a table of runs, or one run in
 // detail.
 func (c *client) ps(args []string) int {
 	flags := flag.NewFlagSet("sandboxctl ps", flag.ContinueOnError)
 	flags.SetOutput(c.env.stderr)
+	flags.Usage = func() {
+		c.env.errs(psUsage)
+		flags.PrintDefaults()
+	}
 	c.socketFlag(flags)
 	all := flags.Bool("all", false, "list the recent finished runs too")
 	if err := flags.Parse(args); err != nil {
@@ -58,11 +81,11 @@ func (c *client) ps(args []string) int {
 		return c.fail(1, err)
 	}
 	w := tabwriter.NewWriter(c.env.stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "RUN ID\tSTATE\tCLASS\tMODE\tUID\tAGE\tOUTCOME\tCOMMAND")
+	_, _ = fmt.Fprintln(w, "RUN ID\tSTATE\tCLASS\tMODE\tCALLER\tAGE\tOUTCOME\tCOMMAND")
 	now := time.Now()
 	for _, r := range resp.GetRuns() {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", r.GetRunId(), stateName(r.GetState()), r.GetSizeClass(),
-			modeName(r.GetMode()), r.GetCallerUid(), age(now.Sub(r.GetCreatedAt().AsTime())), outcomeText(r.GetResult()),
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.GetRunId(), stateName(r.GetState()), r.GetSizeClass(),
+			modeName(r.GetMode()), caller(r), age(now.Sub(r.GetCreatedAt().AsTime())), outcomeText(r.GetResult()),
 			command(r.GetArgv(), 40))
 	}
 	_ = w.Flush()
@@ -74,8 +97,8 @@ func (c *client) ps(args []string) int {
 
 // printRun shows one run: its command, every state change and the result.
 func (c *client) printRun(r *daemonv1.RunInfo) {
-	c.env.outf("run      %s\nstate    %s\nclass    %s\nmode     %s\ncaller   uid %d\ncommand  %s\n",
-		r.GetRunId(), stateName(r.GetState()), r.GetSizeClass(), modeName(r.GetMode()), r.GetCallerUid(), command(r.GetArgv(), 200))
+	c.env.outf("run      %s\nstate    %s\nclass    %s\nmode     %s\ncaller   %s\ncommand  %s\n",
+		r.GetRunId(), stateName(r.GetState()), r.GetSizeClass(), modeName(r.GetMode()), caller(r), command(r.GetArgv(), 200))
 	if uid := r.GetJailedUid(); uid != 0 {
 		c.env.outf("jailed   uid %d\n", uid)
 	}

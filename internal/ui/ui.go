@@ -45,6 +45,7 @@ import (
 
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 )
 
 const (
@@ -104,7 +105,7 @@ type Server struct {
 	daemon    daemonv1.SandboxServiceClient
 	hub       *hub
 	rec       *recorder
-	scrub     *scrubber
+	scrub     *textsafe.Scrubber
 	auditPath string
 	start     time.Time
 
@@ -172,7 +173,7 @@ func New(ctx context.Context, opts Options) (*Server, error) {
 // startLive asks sandboxd for its Info and opens the recording.
 func (s *Server) startLive(ctx context.Context) error {
 	s.daemon = s.opts.Daemon
-	s.scrub = newScrubber(s.opts.StateDir)
+	s.scrub = textsafe.NewScrubber(s.opts.StateDir)
 	s.auditPath = audit.Path(filepath.Join(s.opts.StateDir, audit.DirName))
 	s.start = time.Now()
 	info, err := s.fetchInfo(ctx)

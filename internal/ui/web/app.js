@@ -230,7 +230,7 @@
     d.timing = el('div');
     tp.root.appendChild(d.timing);
     g2.appendChild(tp.root);
-    const rp = panel('p-history', 'Recent runs' + rec, 'What sandboxctl ps --all shows: every run sandboxd remembers (the last 100), also those started from the command line, with the caller\'s UID from the socket.');
+    const rp = panel('p-history', 'Recent runs' + rec, 'What sandboxctl ps --all shows: every run sandboxd remembers (the last 100), also those started from the command line, with the caller\'s UID from the socket and, after it, the label the calling tool claims for itself (self-reported, not an identity).');
     d.history = el('div');
     rp.root.appendChild(d.history);
     g2.appendChild(rp.root);
@@ -775,7 +775,7 @@
     }
     const tbl = el('table');
     const hr = el('tr');
-    for (const c of ['run', 'state', 'outcome', 'mode', 'uid', 'started', 'command']) hr.appendChild(el('th', null, c));
+    for (const c of ['run', 'state', 'outcome', 'mode', 'caller', 'started', 'command']) hr.appendChild(el('th', null, c));
     tbl.appendChild(hr);
     for (const r of runs) {
       const tr = el('tr');
@@ -783,7 +783,11 @@
       tr.appendChild(el('td', null, r.state));
       tr.appendChild(el('td', null, r.outcome));
       tr.appendChild(el('td', null, r.mode + (r.jailed_uid ? ' as ' + r.jailed_uid : '')));
-      tr.appendChild(el('td', 'num', String(r.caller_uid)));
+      // The caller text is made by the server (textsafe.Caller, as in
+      // sandboxctl ps): the UID from the socket, then the label quoted and
+      // marked as claimed. Recordings made before it existed show the
+      // bare UID.
+      tr.appendChild(el('td', null, r.caller ? r.caller : String(r.caller_uid)));
       tr.appendChild(el('td', null, clock(r.created)));
       const cmd = String(r.command || '');
       tr.appendChild(el('td', 'cmd', cmd.length > 70 ? cmd.slice(0, 67) + '…' : cmd));

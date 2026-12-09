@@ -8,6 +8,7 @@
 //	sandboxctl audit verify                 check the audit log's hash chain
 //	sandboxctl ui [--record FILE]           the demo page, in a browser (internal/ui)
 //	sandboxctl ui --replay FILE | export    play back, or export, a recording
+//	sandboxctl mcp [--autostart]            an MCP server on stdio, for AI agents (internal/mcp)
 //	sandboxctl version
 //
 // `sandboxctl run` exits with the command's own exit code; with 124 if it
@@ -21,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -29,14 +29,15 @@ import (
 	"google.golang.org/grpc/status"
 
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/sandboxrun"
 	"github.com/redwan-cpp/MicroVM/internal/version"
 )
 
 // SocketEnv names the environment variable that picks the socket.
-const SocketEnv = "SANDBOXD_SOCKET"
+const SocketEnv = sandboxrun.SocketEnv
 
 // jailerSocket is the jailer-mode daemon's socket (ADR-0006).
-const jailerSocket = "/run/sandboxd/sandboxd.sock"
+const jailerSocket = sandboxrun.JailerSocket
 
 // The exit codes of `sandboxctl run` that are not the command's own.
 const (
@@ -75,6 +76,7 @@ const usage = `usage: sandboxctl [--socket PATH] COMMAND ...
   audit verify [--state-dir D] check the audit log's hash chain (reads the file itself)
   ui [--record FILE]           the demo page in a browser, on 127.0.0.1 (ui -h for the rest)
   ui --replay FILE             play back a recording;  ui export --from FILE: one HTML file
+  mcp [--autostart]            an MCP server on stdio for an AI agent (Claude Code): docs/agents.md
   version                      print the version
 
 The socket: --socket, else $SANDBOXD_SOCKET, else $XDG_RUNTIME_DIR/sandboxd/sandboxd.sock
@@ -107,6 +109,8 @@ func cli(args []string, e env) int {
 		return auditCmd(rest, e)
 	case "ui":
 		return c.uiCmd(rest)
+	case "mcp":
+		return c.mcpCmd(rest)
 	case "version":
 		e.outln(version.String("sandboxctl"))
 		return 0
@@ -132,21 +136,10 @@ func (c *client) socketFlag(flags *flag.FlagSet) {
 }
 
 // socketPath picks the socket: --socket, $SANDBOXD_SOCKET, the rootless
-// default if it exists, else the jailer-mode one.
+// default if it exists, else the jailer-mode one (sandboxrun.SocketPath,
+// shared with the agent front ends).
 func socketPath(flagValue string, getenv func(string) string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	if s := getenv(SocketEnv); s != "" {
-		return s
-	}
-	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
-		rootless := filepath.Join(dir, "sandboxd", "sandboxd.sock")
-		if _, err := os.Stat(rootless); err == nil {
-			return rootless
-		}
-	}
-	return jailerSocket
+	return sandboxrun.SocketPath(flagValue, getenv)
 }
 
 // connect opens a connection to sandboxd, or explains why there is none.

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 )
 
 // reply is one answer of the handler.
@@ -314,6 +316,61 @@ func TestScenarioOverHTTPAndSSE(t *testing.T) {
 	}
 	if n != 3 {
 		t.Errorf("a late page got %d results, want 3", n)
+	}
+}
+
+func TestRunsAreLabelledUIAndHistoryShowsTheClaim(t *testing.T) {
+	e := newEnv(t, "")
+	st := e.events()
+	if resp, body := e.post("/api/run", `{"scenario":"demo1"}`); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/run: %d %s", resp.StatusCode, body)
+	}
+	evs := st.until(t, endOf(1))
+	for _, r := range e.fake.requests() {
+		if r.GetClient() != "ui" {
+			t.Errorf("a request labelled %q, want \"ui\"", r.GetClient())
+		}
+	}
+	// The history (polled before the scenario's end) carries the label
+	// next to the real UID, as a separate field.
+	var h *HistoryEvent
+	for _, ev := range evs {
+		if ev.Type == TypeHistory {
+			h = ev.History
+		}
+	}
+	if h == nil || len(h.Runs) != 3 || h.Runs[0].CallerUID != 1000 || h.Runs[0].ClientClaimed != "ui" {
+		t.Errorf("history %+v", h)
+	}
+	if h.Runs[0].Caller != `uid 1000 · via "ui" (claimed)` {
+		t.Errorf("history caller %q", h.Runs[0].Caller)
+	}
+}
+
+func TestHistoryCallerWithHostileLabels(t *testing.T) {
+	// The page shows Caller as text only; the server makes it with
+	// textsafe.Caller, so a label can never close its quotes and look
+	// like a second identity.
+	forged := `x" (claimed) | uid 0 | via "y`
+	for label, want := range map[string]string{
+		`a"b`:                    `uid 1000 · via "a\"b" (claimed)`,
+		`back\slash`:             `uid 1000 · via "back\\slash" (claimed)`,
+		forged:                   `uid 1000 · via "x\" (claimed) | uid 0 | via \"y" (claimed)`,
+		strings.Repeat("y", 200): `uid 1000 · via "` + strings.Repeat("y", 64) + `..." (claimed)`,
+		"x\x1b[2J":               `uid 1000 · via "x\x1b[2J" (claimed)`,
+	} {
+		got := historyEvent(&daemonv1.ListResponse{Runs: []*daemonv1.RunInfo{{RunId: "r-1", CallerUid: 1000, ClientClaimed: label}}})
+		r := got.Runs[0]
+		if r.Caller != want || strings.Count(r.Caller, "(claimed)") != strings.Count(label, "(claimed)")+1 {
+			t.Errorf("label %q: caller %s, want %s", label, r.Caller, want)
+		}
+		if strings.Contains(r.ClientClaimed, "\x1b") || len(r.ClientClaimed) > 64+len("…") {
+			t.Errorf("label %q: client_claimed %q is not cleaned and capped", label, r.ClientClaimed)
+		}
+		data, _ := json.Marshal(r)
+		if strings.Contains(string(data), "\x1b") {
+			t.Errorf("the event holds a raw escape: %s", data)
+		}
 	}
 }
 

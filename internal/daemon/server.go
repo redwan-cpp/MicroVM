@@ -263,6 +263,9 @@ func (s *Server) validate(req *daemonv1.RunRequest) (*runPlan, error) {
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if err := CheckClient(req.GetClient()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	return &runPlan{class: class, timeout: timeout, exec: exec}, nil
 }
 
@@ -293,6 +296,7 @@ func (s *Server) admit(req *daemonv1.RunRequest, plan *runPlan, callerUID uint32
 		class:     plan.class.Name,
 		mode:      modeToProto(s.cfg.Mode),
 		callerUID: callerUID,
+		client:    req.GetClient(),
 		events:    events,
 		cancel:    cancel,
 	}
@@ -481,8 +485,12 @@ func (s *Server) finish(e *runEntry, req *daemonv1.RunRequest, sp *span) {
 	if v.Exited {
 		summary = fmt.Sprintf("exit %d", v.ExitCode)
 	}
-	s.cfg.Logger.Printf("run %s: %s, %s in %v (%s, class %s, caller uid %d)",
-		e.id, final, summary, total.Round(100*time.Microsecond), s.cfg.Mode, e.class, e.callerUID)
+	via := ""
+	if e.client != "" {
+		via = fmt.Sprintf(" via %q (claimed)", e.client) // printable ASCII, checked in validate
+	}
+	s.cfg.Logger.Printf("run %s: %s, %s in %v (%s, class %s, caller uid %d%s)",
+		e.id, final, summary, total.Round(100*time.Microsecond), s.cfg.Mode, e.class, e.callerUID, via)
 }
 
 // to moves e's state machine on. A refused step is a bug in this file:
@@ -524,6 +532,7 @@ func (s *Server) record(e *runEntry, req *daemonv1.RunRequest, sp *span, v run.V
 		Mode:            string(s.cfg.Mode),
 		JailedUID:       sp.jailedUID,
 		CallerUID:       e.callerUID,
+		ClientClaimed:   e.client,
 		DaemonVersion:   s.cfg.Version,
 		Outcome:         v.Outcome.String(),
 		FinalState:      final.String(),
@@ -766,6 +775,28 @@ func (p *slotPool) allRetired() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.retired == p.n
+}
+
+// MaxClientLen is the longest RunRequest.client the daemon accepts.
+const MaxClientLen = 64
+
+// CheckClient checks a RunRequest.client label: at most MaxClientLen
+// bytes, each printable ASCII (0x20 to 0x7E). The label is self-reported
+// (any caller may claim any label), so it is only ever shown, after the
+// caller's real UID; this check keeps it from carrying terminal escapes,
+// newlines that forge log lines, or look-alike characters. A bad label is
+// refused, never cleaned up: the caller learns that it sent something
+// wrong, and what is recorded is exactly what was sent.
+func CheckClient(client string) error {
+	if len(client) > MaxClientLen {
+		return fmt.Errorf("client: %d bytes, at most %d are allowed", len(client), MaxClientLen)
+	}
+	for i := 0; i < len(client); i++ {
+		if c := client[i]; c < 0x20 || c > 0x7E {
+			return fmt.Errorf("client: byte %d is 0x%02x; only printable ASCII (0x20 to 0x7E) is allowed", i, c)
+		}
+	}
+	return nil
 }
 
 // clean makes text that may quote the guest (an agent's error, a console

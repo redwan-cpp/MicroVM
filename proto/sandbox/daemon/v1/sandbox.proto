@@ -82,6 +82,17 @@ message RunRequest {
   // daemon's and the agent's 1 MiB message limit). Never written to the
   // audit log.
   bytes stdin = 6;
+
+  // client is a label the caller gives itself, for example "cli", "ui"
+  // or "mcp:claude-code", so that people reading `sandboxctl ps` or the
+  // audit log can tell which tool started a run. It is SELF-REPORTED:
+  // any caller may say anything here, so it is never an identity and
+  // never used for a decision. Who called is the UID the daemon takes
+  // from the socket (SO_PEERCRED; RunInfo.caller_uid). At most 64 bytes
+  // of printable ASCII (0x20 to 0x7E); anything else is rejected with
+  // InvalidArgument, never cleaned up. Empty means no label. Recorded
+  // as client_claimed in the audit log and in RunInfo.
+  string client = 7;
 }
 
 // RunResponse is one event of a run.
@@ -270,6 +281,10 @@ message RunInfo {
   // once the run has a slot (70000 + the slot); 0 in rootless mode and
   // before that.
   uint32 jailed_uid = 10;
+  // client_claimed is the label the caller gave itself (RunRequest.client),
+  // as it sent it, or empty. It is self-reported, not an identity: show
+  // it only as a secondary label after caller_uid, never instead of it.
+  string client_claimed = 11;
 }
 
 // LogsRequest names one run.

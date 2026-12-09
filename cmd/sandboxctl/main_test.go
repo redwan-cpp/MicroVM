@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -54,13 +56,20 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 
 func (f *fakeDaemon) List(_ context.Context, req *daemonv1.ListRequest) (*daemonv1.ListResponse, error) {
 	runs := []*daemonv1.RunInfo{{RunId: "r-00000000000000aa", State: daemonv1.RunState_RUN_STATE_RUNNING, SizeClass: "small",
-		Mode: daemonv1.Mode_MODE_JAILER, Argv: []string{"sleep", "9"}, CallerUid: 1000, CreatedAt: timestamppb.Now()}}
+		Mode: daemonv1.Mode_MODE_JAILER, Argv: []string{"sleep", "9"}, CallerUid: 1000, CreatedAt: timestamppb.Now(),
+		ClientClaimed: "mcp:claude-code"}}
 	if req.GetAll() {
 		runs = append(runs, &daemonv1.RunInfo{RunId: "r-00000000000000bb", State: daemonv1.RunState_RUN_STATE_DONE,
 			SizeClass: "medium", Mode: daemonv1.Mode_MODE_JAILER, Argv: []string{"true"}, CreatedAt: timestamppb.Now(),
 			Result: &daemonv1.RunResult{Outcome: daemonv1.Outcome_OUTCOME_EXITED, Exited: true}})
 	}
 	return &daemonv1.ListResponse{Runs: runs}, nil
+}
+
+func (f *fakeDaemon) Get(_ context.Context, req *daemonv1.GetRequest) (*daemonv1.GetResponse, error) {
+	return &daemonv1.GetResponse{Run: &daemonv1.RunInfo{RunId: req.GetRunId(), State: daemonv1.RunState_RUN_STATE_DONE,
+		SizeClass: "small", Mode: daemonv1.Mode_MODE_ROOTLESS, Argv: []string{"true"}, CallerUid: 1000, CreatedAt: timestamppb.Now(),
+		ClientClaimed: "evil\x1b[2J"}}, nil
 }
 
 func (f *fakeDaemon) Logs(_ context.Context, req *daemonv1.LogsRequest) (*daemonv1.LogsResponse, error) {
@@ -137,7 +146,7 @@ func TestRunExitCodesAndStreams(t *testing.T) {
 	}
 	r := fake.last
 	if r.GetSizeClass() != "medium" || r.GetTimeoutMs() != 1500 || r.GetMaxOutputBytes() != 64<<10 ||
-		r.GetEnv()["A"] != "b" || r.GetEnv()["C"] != "d=e" || string(r.GetStdin()) != "hello" {
+		r.GetEnv()["A"] != "b" || r.GetEnv()["C"] != "d=e" || string(r.GetStdin()) != "hello" || r.GetClient() != "cli" {
 		t.Errorf("request %v", r)
 	}
 }
@@ -293,6 +302,19 @@ func TestPsAndLogs(t *testing.T) {
 	if _, stdout, _ = sandboxctl(t, "", nil, "--socket", sock, "ps", "--all"); !strings.Contains(stdout, "EXITED 0") {
 		t.Errorf("ps --all:\n%s", stdout)
 	}
+	// The claimed label comes only after the real UID, marked as claimed;
+	// a run without one shows the UID alone.
+	if !strings.Contains(stdout, `uid 1000 · via "mcp:claude-code" (claimed)`) || !strings.Contains(stdout, "uid 0 ") {
+		t.Errorf("ps --all, the CALLER column:\n%s", stdout)
+	}
+	code, stdout, _ = sandboxctl(t, "", nil, "--socket", sock, "ps", "r-00000000000000bb")
+	if code != 0 || !strings.Contains(stdout, `caller   uid 1000 · via "evil\x1b[2J" (claimed)`) || strings.Contains(stdout, "\x1b") {
+		t.Errorf("ps RUN_ID: exit %d\n%q", code, stdout)
+	}
+	if code, _, stderr := sandboxctl(t, "", nil, "ps", "-h"); code != 0 || !strings.Contains(stderr, "self-reported") ||
+		!strings.Contains(stderr, "SO_PEERCRED") {
+		t.Errorf("ps -h: exit %d, %q", code, stderr)
+	}
 	code, stdout, stderr := sandboxctl(t, "", nil, "--socket", sock, "logs", "r-00000000000000bb")
 	if code != 0 || stdout != "out\n" || !strings.HasPrefix(stderr, "e\n") || !strings.Contains(stderr, "output cut") {
 		t.Errorf("logs: exit %d, stdout %q, stderr %q", code, stdout, stderr)
@@ -302,6 +324,46 @@ func TestPsAndLogs(t *testing.T) {
 	}
 	if code, _, _ = sandboxctl(t, "", nil, "--socket", sock, "logs"); code != exitUsage {
 		t.Errorf("logs without an ID: exit %d", code)
+	}
+}
+
+// hostileList is a daemon whose runs carry hostile labels.
+type hostileList struct {
+	daemonv1.UnimplementedSandboxServiceServer
+	labels []string
+}
+
+func (h *hostileList) List(context.Context, *daemonv1.ListRequest) (*daemonv1.ListResponse, error) {
+	resp := &daemonv1.ListResponse{}
+	for i, l := range h.labels {
+		resp.Runs = append(resp.Runs, &daemonv1.RunInfo{RunId: fmt.Sprintf("r-%016x", i+1), State: daemonv1.RunState_RUN_STATE_DONE,
+			SizeClass: "small", Mode: daemonv1.Mode_MODE_ROOTLESS, Argv: []string{"true"}, CallerUid: 1000,
+			CreatedAt: timestamppb.Now(), ClientClaimed: l})
+	}
+	return resp, nil
+}
+
+func TestPsWithHostileLabels(t *testing.T) {
+	forged := `x" (claimed) | uid 0 | via "y`
+	labels := []string{`a"b`, `back\slash`, forged, strings.Repeat("z", 200)}
+	sock := serveFake(t, &hostileList{labels: labels})
+	code, stdout, _ := sandboxctl(t, "", nil, "--socket", sock, "ps", "--all")
+	if code != 0 {
+		t.Fatalf("ps: exit %d", code)
+	}
+	for _, want := range []string{
+		`uid 1000 · via "a\"b" (claimed)`,
+		`uid 1000 · via "back\\slash" (claimed)`,
+		`uid 1000 · via "x\" (claimed) | uid 0 | via \"y" (claimed)`,
+		`uid 1000 · via "` + strings.Repeat("z", 64) + `..." (claimed)`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("ps lacks %s:\n%s", want, stdout)
+		}
+	}
+	// One claim per run, plus the one the forged label holds as text.
+	if n := strings.Count(stdout, "(claimed)"); n != len(labels)+1 {
+		t.Errorf("%d \"(claimed)\" in ps, want %d:\n%s", n, len(labels)+1, stdout)
 	}
 }
 
@@ -374,5 +436,56 @@ func TestUICommand(t *testing.T) {
 	}
 	if code, _, stderr := sandboxctl(t, "", nil, "ui", "export", "--from", bad); code != 1 || !strings.Contains(stderr, "unknown field") {
 		t.Errorf("export of a file that is not a recording: exit %d, %q", code, stderr)
+	}
+}
+
+func TestMCPWithoutADaemonKeepsStdoutPure(t *testing.T) {
+	// No daemon at the socket: the server still answers, every call says
+	// what is wrong, and stdout holds JSON-RPC lines only (the dial error
+	// and the logs go to stderr).
+	stdin := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_info"}}
+{oops
+`
+	code, stdout, stderr := sandboxctl(t, stdin, nil, "--socket", filepath.Join(t.TempDir(), "none.sock"), "mcp")
+	if code != 0 || !strings.Contains(stderr, "no sandboxd at") {
+		t.Errorf("mcp: exit %d, stderr %q", code, stderr)
+	}
+	// The tools/call may or may not answer before stdin ends (at the end
+	// the session cancels what still runs, and a client that closed its
+	// side gets no more answers); the rest always does.
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != 3 && len(lines) != 4 {
+		t.Fatalf("%d stdout lines, want 3 or 4:\n%s", len(lines), stdout)
+	}
+	for _, line := range lines {
+		var m struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &m); err != nil || m.JSONRPC != "2.0" || len(m.ID) == 0 {
+			t.Errorf("stdout line is not JSON-RPC: %q", line)
+		}
+	}
+	if !strings.Contains(stdout, `"id":null,"error":{"code":-32700`) || !strings.Contains(stdout, `"id":2,"result":{"tools":[{"name":"sandbox_run"`) {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestAutostartSocket(t *testing.T) {
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if s, err := autostartSocket("/f.sock", get(nil)); s != "/f.sock" || err != nil {
+		t.Errorf("flag: %s %v", s, err)
+	}
+	if s, err := autostartSocket("", get(map[string]string{"SANDBOXD_SOCKET": "/e.sock", "XDG_RUNTIME_DIR": "/run/user/1"})); s != "/e.sock" || err != nil {
+		t.Errorf("env: %s %v", s, err)
+	}
+	if s, err := autostartSocket("", get(map[string]string{"XDG_RUNTIME_DIR": "/run/user/1"})); s != "/run/user/1/sandboxd/sandboxd.sock" || err != nil {
+		t.Errorf("default: %s %v", s, err)
+	}
+	if _, err := autostartSocket("", get(nil)); err == nil {
+		t.Error("no XDG_RUNTIME_DIR and no socket: no error")
 	}
 }

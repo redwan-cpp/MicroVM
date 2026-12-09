@@ -72,11 +72,11 @@ func (s *Server) publishChanged(ev *Event) bool {
 func (s *Server) unavailable(err error) string {
 	if st, ok := status.FromError(err); ok {
 		if st.Code() == codes.Unavailable || st.Code() == codes.DeadlineExceeded {
-			return "sandboxd is not answering (" + s.scrub.scrub(st.Message()) + ")"
+			return "sandboxd is not answering (" + s.scrub.Scrub(st.Message()) + ")"
 		}
-		return "sandboxd: " + s.scrub.scrub(st.Message())
+		return "sandboxd: " + s.scrub.Scrub(st.Message())
 	}
-	return s.scrub.scrub(err.Error())
+	return s.scrub.Scrub(err.Error())
 }
 
 // pollHost asks sandboxd what its clones use now.
@@ -91,7 +91,7 @@ func (s *Server) pollHost(ctx context.Context) {
 	if err != nil {
 		ev.Error = s.unavailable(err)
 	} else {
-		ev = hostEvent(r, s.scrub.scrub)
+		ev = hostEvent(r, s.scrub.Scrub)
 	}
 	s.publishChanged(&Event{Type: TypeHost, Host: ev})
 }
@@ -137,7 +137,7 @@ func (s *Server) publishAudit(entries []audit.Entry, err error) {
 	}
 	ev := auditEvent(entries)
 	if err != nil {
-		ev.Error = "the audit log could not be read: " + s.scrub.scrub(err.Error())
+		ev.Error = "the audit log could not be read: " + s.scrub.Scrub(err.Error())
 	}
 	s.publishChanged(&Event{Type: TypeAudit, Audit: ev})
 }
@@ -150,10 +150,10 @@ func (s *Server) verify() *VerifyEvent {
 	var broken *audit.BrokenError
 	switch {
 	case errors.As(err, &broken):
-		ev.Line, ev.Reason = broken.Line, s.scrub.scrub(broken.Reason)
+		ev.Line, ev.Reason = broken.Line, s.scrub.Scrub(broken.Reason)
 		ev.Head = ""
 	case err != nil:
-		ev.Reason, ev.Head = "the audit log could not be read: "+s.scrub.scrub(err.Error()), ""
+		ev.Reason, ev.Head = "the audit log could not be read: "+s.scrub.Scrub(err.Error()), ""
 	}
 	s.hub.publish(&Event{Type: TypeVerify, Verify: ev})
 	return ev

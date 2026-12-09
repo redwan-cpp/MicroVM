@@ -9,6 +9,8 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 
 > **Scope change 2026-11-24, approved by the user:** Parts A and B only (demo GUI; macOS on Apple Silicon M3+), to present the project from the user's M4 MacBook. They are [week 4b](#week-4b-demo-page-and-macos-scope-change) below; nothing else enters 4b.
 
+> **Scope change 2026-12-09, requested by the user:** an AI agent that runs the code it writes in the sandbox, for a demo to the instructor. It is [week 4c](#week-4c-ai-agents-in-the-sandbox-scope-change) below, in two PRs; it comes before week 5, with its hours logged.
+
 ## Milestones
 
 | Week | Milestone | Done when | Tag |
@@ -110,6 +112,19 @@ Built from `main` at 8f86c70, before part A merged; it took part A in later by m
 - [ ] The Mac checklist, by the user ([docs/macos.md](macos.md)): `scripts/macos/setup.sh`, then `scripts/macos/vm.sh make e2e`, `… make demo1`, `… make e2e-jailer` (required), `scripts/macos/demo-ui.sh`; results into "Checklist results" there and here
 - [ ] README platform matrix says "verified on M4, macOS <version>" for macOS, once the checklist passes (today: unverified)
 
+### Week 4c: AI agents in the sandbox (scope change)
+
+Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the architect with eight required changes), in two PRs. **PR 1, branch `agent-integration`** (the demo; the guest image stays BusyBox only), built on the Linux desktop:
+- [x] The shared core: `internal/textsafe` (the scrubber, moved from `internal/ui` unchanged), `internal/sandboxrun` (one run through sandboxd, the host's verdict, 16 KiB per stream, deadlines), `internal/agenttool` (`sandbox_run`: schema, truthful description, strict input checks, results cleaned and fenced by random-tag markers)
+- [x] `RunRequest.client`, a self-reported label: printable ASCII, at most 64 bytes, refused otherwise; `client_claimed` in the audit record and `RunInfo`; shown after the real UID in `sandboxctl ps` (and `ps -h` says it is self-reported) and the page's history; `run` sends `cli`, the page `ui`
+- [x] The front end the user chose: `sandboxctl mcp` for Claude Code (MCP over stdio, hand-rolled JSON-RPC 2.0; `sandbox_run` and `sandbox_info`; at most 2 runs at once, cancellation, bounded reader, stdout purity; `--autostart`)
+- [x] `scripts/macos/mcp.sh` (with `--check`) for the Mac, on the demo page's socket; the page uses a daemon that already runs, so the start order does not matter. Not run on a Mac: checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests
+- [x] Unit tests (JSON-RPC conformance with a scripted client, every tool limit, result formatting with forged markers, `sandboxrun` against a fake daemon, the label rule) and `make e2e` (`TestMCPWithARealDaemon`, `TestMCPAutostart`)
+- [x] [docs/agents.md](agents.md), [ADR-0009](adr/0009-agent-integration.md), threat model boundary 6 and T14, README, CHANGELOG
+- [ ] **On the user's Mac:** `scripts/macos/mcp.sh --check`, then a Claude Code session with the page open (not yet run; needs the user's Mac and Claude Code)
+
+**PR 2, `agent-integration-2` (after the demo):** `sandboxctl ask` (our own agent with an API key) and `scripts/macos/ask.sh`; the Python image through a per-arch lockfile (ADR-0004 amendment); `make demo-agent`; `ask --dry-run`.
+
 ### Week 5: policy
 - [ ] Policy schema v1 (YAML, deny by default), validation with clear errors
 - [ ] Size classes, cgroup CPU and memory limits, timeout, output cap, pid limit
@@ -161,7 +176,7 @@ Built from `main` at 8f86c70, before part A merged; it took part A in later by m
 | Jailer needs root on the demo machine | Open, mostly retired: the week-4 jailer code (per-clone UIDs, the log pipe, the scratch copy, the jailer-mode daemon) passed several manual root runs of `make e2e-jailer` on the dev machine on 2026-11-24 (restore 28.6–60.5 ms; Demo 1 with three jailed UIDs), and the user ran `scripts/demo1.sh --jailer` on 2026-11-25. It is not in CI | Rootless mode, said out loud: `scripts/demo1.sh` prints "rootless mode (fallback)" ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) |
 | Nested Firecracker on Apple Silicon fails or is too slow (week 4b, part B) | Open, mostly retired if the numbers confirm it: the B0 spike (`scripts/macos/spike.sh`) ran on the M4 and worked, as the user reported; its results file (versions, timings) is pending, and the checklist after it has not run yet. Nested virtualization needs an M3 or newer and macOS 15 or newer; it may fail at vCPU creation, the vGIC, or LoadSnapshot (Apple's cores have no architectural PMU), and macOS or Lima updates may change it, so every run records their versions. Nested times are labelled as such | Accept a negative result without sinking hours into it: ADR-0008 records it, the Mac shows recordings only, live demos stay on the Linux desktop, and the rest of part B goes to "Later" |
 | Networking takes too long | — | Keep networking off and say so in the report |
-| Scope creep | Freeze after week 4. One approved change since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack; anything new found during 4b goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
+| Scope creep | Freeze after week 4. Two approved changes since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack, and week 4c (2026-12-09, AI agents in the sandbox, in two PRs); anything new found during them goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
 | Overclaiming security | [Threat model](threat-model.md), [SECURITY.md](../SECURITY.md) | State that it is not audited |
 
 ## Hour log
@@ -170,6 +185,8 @@ Built from `main` at 8f86c70, before part A merged; it took part A in later by m
 |------|-------|-------|
 | 0 | | |
 | 4b-A | 1.0 | The demo page (`sandboxctl ui`), wall-clock time of the build in two sittings (2026-11-25 08:29–09:01, 2026-11-27 18:56–19:25), checks and the sample recording included; within the 12 h budget of part A, so the week-11 items stay |
+| 4c (PR 1) | 0.7 | AI agents in the sandbox, PR 1 (the core, `sandboxctl mcp`, `scripts/macos/mcp.sh`, docs), wall-clock time of the build in one sitting (2026-12-09 21:54–22:35), checks, the KVM e2e runs and the hand checks of the Mac scripts with stand-ins included; the user's Mac run and a real Claude Code session are not in it |
+| 4c (PR 1, review) | 0.3 | The overseer's findings on PR 1 (the claimed label escaping its quotes on the page, a dropped session dying of SIGPIPE, tools/list in the read loop, lazy connect, 30.0 as an integer, two docs fixes), wall-clock 2026-12-09 22:30–22:45, the full check list included |
 
 ## Later (after the freeze)
 - Anchor the audit log's newest hash outside the file (for example in a second file root keeps, or a remote log), so removing the newest records or rewriting the whole chain is detected too (threat model T11)
