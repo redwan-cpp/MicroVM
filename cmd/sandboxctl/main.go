@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -29,14 +28,15 @@ import (
 	"google.golang.org/grpc/status"
 
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/sandboxrun"
 	"github.com/redwan-cpp/MicroVM/internal/version"
 )
 
 // SocketEnv names the environment variable that picks the socket.
-const SocketEnv = "SANDBOXD_SOCKET"
+const SocketEnv = sandboxrun.SocketEnv
 
 // jailerSocket is the jailer-mode daemon's socket (ADR-0006).
-const jailerSocket = "/run/sandboxd/sandboxd.sock"
+const jailerSocket = sandboxrun.JailerSocket
 
 // The exit codes of `sandboxctl run` that are not the command's own.
 const (
@@ -132,21 +132,10 @@ func (c *client) socketFlag(flags *flag.FlagSet) {
 }
 
 // socketPath picks the socket: --socket, $SANDBOXD_SOCKET, the rootless
-// default if it exists, else the jailer-mode one.
+// default if it exists, else the jailer-mode one (sandboxrun.SocketPath,
+// shared with the agent front ends).
 func socketPath(flagValue string, getenv func(string) string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	if s := getenv(SocketEnv); s != "" {
-		return s
-	}
-	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
-		rootless := filepath.Join(dir, "sandboxd", "sandboxd.sock")
-		if _, err := os.Stat(rootless); err == nil {
-			return rootless
-		}
-	}
-	return jailerSocket
+	return sandboxrun.SocketPath(flagValue, getenv)
 }
 
 // connect opens a connection to sandboxd, or explains why there is none.
