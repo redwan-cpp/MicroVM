@@ -268,3 +268,46 @@ func TestSocketPath(t *testing.T) {
 		t.Errorf("env: %s", got)
 	}
 }
+
+func TestConnectFindsADaemonThatStartsLater(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sbr-") // short: socket paths
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "late.sock")
+	client, closeConn, err := Connect(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeConn() })
+	r := &Runner{Client: client}
+	// No daemon: the call fails at once, without waiting.
+	start := time.Now()
+	if _, err := r.Run(t.Context(), Request{Argv: []string{"both"}}); status.Code(errors.Unwrap(err)) != codes.Unavailable || time.Since(start) > 3*time.Second {
+		t.Errorf("Run without a daemon = %v after %v; want Unavailable at once", err, time.Since(start))
+	}
+	// The daemon starts: a call soon gets through.
+	lis, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := grpc.NewServer()
+	daemonv1.RegisterSandboxServiceServer(gs, &fakeDaemon{})
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(gs.Stop)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res, err := r.Run(t.Context(), Request{Argv: []string{"both"}})
+		if err == nil && res.Outcome == Exited {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Run after the daemon started: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if time.Since(deadline.Add(-5*time.Second)) > 3*time.Second {
+		t.Errorf("finding the daemon took %v", time.Since(deadline.Add(-5*time.Second)))
+	}
+}

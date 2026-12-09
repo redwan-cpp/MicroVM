@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
@@ -385,6 +386,27 @@ func Dial(socket string) (client daemonv1.SandboxServiceClient, closeConn func()
 	cc, err := grpc.NewClient("unix://"+socket,
 		grpc.WithTransportCredentials(insecure.NewCredentials()), // a local socket: see ADR-0006
 		grpc.WithDisableRetry(),                                  // a retried Run could run a command twice
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sandboxrun: %w", err)
+	}
+	return daemonv1.NewSandboxServiceClient(cc), cc.Close, nil
+}
+
+// Connect is Dial for a daemon that may not run yet: it does not look
+// for the socket first. Each call tries to reach the daemon and fails at
+// once (Unavailable) while nobody answers; once the daemon is up, the
+// next call gets through. Reconnection attempts back off from 100 ms to
+// at most 1 s, so a daemon that starts late is found within about a
+// second, and a missing one never makes a call wait.
+func Connect(socket string) (client daemonv1.SandboxServiceClient, closeConn func() error, err error) {
+	cc, err := grpc.NewClient("unix://"+socket,
+		grpc.WithTransportCredentials(insecure.NewCredentials()), // a local socket: see ADR-0006
+		grpc.WithDisableRetry(),                                  // a retried Run could run a command twice
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff:           backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
+			MinConnectTimeout: 2 * time.Second,
+		}),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sandboxrun: %w", err)

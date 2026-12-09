@@ -450,7 +450,7 @@ func TestMCPWithoutADaemonKeepsStdoutPure(t *testing.T) {
 {oops
 `
 	code, stdout, stderr := sandboxctl(t, stdin, nil, "--socket", filepath.Join(t.TempDir(), "none.sock"), "mcp")
-	if code != 0 || !strings.Contains(stderr, "sandboxd is not running") {
+	if code != 0 || !strings.Contains(stderr, "no sandboxd at") {
 		t.Errorf("mcp: exit %d, stderr %q", code, stderr)
 	}
 	// The tools/call may or may not answer before stdin ends (at the end

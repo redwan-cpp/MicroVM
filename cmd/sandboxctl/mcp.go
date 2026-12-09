@@ -94,16 +94,19 @@ func (c *client) mcpCmd(args []string) int {
 		defer stopDaemon()
 	}
 
-	runner := &sandboxrun.Runner{}
-	if client, closeConn, err := sandboxrun.Dial(socket); err != nil {
-		// Serve anyway: the client sees the tools, and each call says
-		// what is wrong (as an error result), instead of a server that
-		// dies at its start.
-		logger.Printf("%v; start it (bin/sandboxd serve), or use --autostart", err)
-	} else {
-		defer closeConn() //nolint:errcheck // closing a local connection at exit
-		runner.Client = client
+	// Connect, not Dial: if no daemon runs yet, serve anyway. Each call
+	// then says what is wrong (as an error result) at once, and the first
+	// call after the daemon starts gets through.
+	if _, err := os.Stat(socket); err != nil {
+		logger.Printf("no sandboxd at %s yet (%v); start it (bin/sandboxd serve, make demo-ui), or use --autostart", socket, err)
 	}
+	client, closeConn, err := sandboxrun.Connect(socket)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
+	defer closeConn() //nolint:errcheck // closing a local connection at exit
+	runner := &sandboxrun.Runner{Client: client}
 	logger.Printf("serving MCP on stdio; sandboxd at %s", socket)
 	srv := &mcp.Server{Runner: runner, Version: version.String("sandboxctl"), Log: logger}
 	if err := srv.Serve(ctx, c.env.stdin, c.env.stdout); err != nil {
