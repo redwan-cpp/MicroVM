@@ -2,7 +2,7 @@
 
 An AI coding agent writes code and then wants to run it. With MicroVM Sandbox connected, it runs that code in a fresh Firecracker microVM instead of on your machine: one disposable VM per command, no network, nothing kept afterwards. This page shows how to connect **Claude Code** through MCP (the Model Context Protocol), on Linux and on a Mac. The design is [ADR-0009](adr/0009-agent-integration.md); the risks are threat model [T14](threat-model.md).
 
-> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) was **built and tested with stand-ins for Lima and ssh; it has not yet run on the user's Mac.** No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
+> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) **has not yet run on the user's Mac**: it was checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
 
 ## How it works
 
@@ -38,7 +38,7 @@ claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart
 ```
 
 - Everything after `--` is the server's command line, passed on untouched. `--scope user` makes the server available in every project; leave it out for this project only (the default scope is `local`).
-- `--autostart` starts a rootless `sandboxd` if none answers on the socket, and stops it when the Claude Code session ends. Without it, start the daemon yourself (`bin/sandboxd serve`, or `make demo-ui`).
+- `--autostart` starts a rootless `sandboxd` if none answers on the socket, and stops it when the Claude Code session ends, also when the session just drops; its log is `sandboxd-autostart.log` in the state folder. Without `--autostart`, start the daemon yourself (`bin/sandboxd serve`, or `make demo-ui`), before or after Claude Code: until it answers, each call says so.
 - Check it: `claude mcp list` should show `microvm` as connected; inside Claude Code, `/mcp` shows the server and its two tools.
 - The state folder is `$MICROVM_STATE_DIR`, else `guest/out/state` in the repository. To pass it: `claude mcp add --scope user --transport stdio --env MICROVM_STATE_DIR=/path microvm -- ...` (an option must stand between `--env` and the server's name).
 
@@ -86,6 +86,7 @@ The demo page and the agent share one daemon, so the page's "Recent runs" panel 
 - **Mac:** `scripts/macos/demo-ui.sh --open` and `scripts/macos/mcp.sh` use the same socket in the VM, `~/.microvm-ui/sandboxd.sock`. The order does not matter:
   - page first: the agent uses the page's daemon, and leaving Claude Code does not stop it;
   - agent first: `mcp.sh` starts a daemon (`--autostart`); the page then uses it and leaves it running, and it stops when the Claude Code session ends (the page then shows the daemon as unreachable). For a talk, start the page first.
+- **Two agent sessions** (two Claude Code windows, say) can share one daemon, but an autostarted daemon belongs to the session that started it: when that session ends, it stops the daemon, and the other session's calls fail until a daemon runs again. For two agents, start the daemon yourself first (`make demo-ui`, `scripts/macos/demo-ui.sh`, or `bin/sandboxd serve`).
 
 A request that shows it well, typed into Claude Code:
 

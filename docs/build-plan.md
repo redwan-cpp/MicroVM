@@ -118,7 +118,7 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 - [x] The shared core: `internal/textsafe` (the scrubber, moved from `internal/ui` unchanged), `internal/sandboxrun` (one run through sandboxd, the host's verdict, 16 KiB per stream, deadlines), `internal/agenttool` (`sandbox_run`: schema, truthful description, strict input checks, results cleaned and fenced by random-tag markers)
 - [x] `RunRequest.client`, a self-reported label: printable ASCII, at most 64 bytes, refused otherwise; `client_claimed` in the audit record and `RunInfo`; shown after the real UID in `sandboxctl ps` (and `ps -h` says it is self-reported) and the page's history; `run` sends `cli`, the page `ui`
 - [x] The front end the user chose: `sandboxctl mcp` for Claude Code (MCP over stdio, hand-rolled JSON-RPC 2.0; `sandbox_run` and `sandbox_info`; at most 2 runs at once, cancellation, bounded reader, stdout purity; `--autostart`)
-- [x] `scripts/macos/mcp.sh` (with `--check`) for the Mac, on the demo page's socket; the page uses a daemon that already runs, so the start order does not matter. Tested with stand-ins for Lima and ssh on the desktop
+- [x] `scripts/macos/mcp.sh` (with `--check`) for the Mac, on the demo page's socket; the page uses a daemon that already runs, so the start order does not matter. Not run on a Mac: checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests
 - [x] Unit tests (JSON-RPC conformance with a scripted client, every tool limit, result formatting with forged markers, `sandboxrun` against a fake daemon, the label rule) and `make e2e` (`TestMCPWithARealDaemon`, `TestMCPAutostart`)
 - [x] [docs/agents.md](agents.md), [ADR-0009](adr/0009-agent-integration.md), threat model boundary 6 and T14, README, CHANGELOG
 - [ ] **On the user's Mac:** `scripts/macos/mcp.sh --check`, then a Claude Code session with the page open (not yet run; needs the user's Mac and Claude Code)
@@ -185,7 +185,8 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 |------|-------|-------|
 | 0 | | |
 | 4b-A | 1.0 | The demo page (`sandboxctl ui`), wall-clock time of the build in two sittings (2026-11-25 08:29–09:01, 2026-11-27 18:56–19:25), checks and the sample recording included; within the 12 h budget of part A, so the week-11 items stay |
-| 4c (PR 1) | 0.7 | AI agents in the sandbox, PR 1 (the core, `sandboxctl mcp`, `scripts/macos/mcp.sh`, docs), wall-clock time of the build in one sitting (2026-12-09 21:54–22:35), checks, the KVM e2e runs and the stand-in tests of the Mac scripts included; the user's Mac run and a real Claude Code session are not in it |
+| 4c (PR 1) | 0.7 | AI agents in the sandbox, PR 1 (the core, `sandboxctl mcp`, `scripts/macos/mcp.sh`, docs), wall-clock time of the build in one sitting (2026-12-09 21:54–22:35), checks, the KVM e2e runs and the hand checks of the Mac scripts with stand-ins included; the user's Mac run and a real Claude Code session are not in it |
+| 4c (PR 1, review) | 0.3 | The overseer's findings on PR 1 (the claimed label escaping its quotes on the page, a dropped session dying of SIGPIPE, tools/list in the read loop, lazy connect, 30.0 as an integer, two docs fixes), wall-clock 2026-12-09 22:30–22:45, the full check list included |
 
 ## Later (after the freeze)
 - Anchor the audit log's newest hash outside the file (for example in a second file root keeps, or a remote log), so removing the newest records or rewriting the whole chain is detected too (threat model T11)
