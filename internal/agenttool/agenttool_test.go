@@ -69,6 +69,12 @@ func TestParse(t *testing.T) {
 	if strings.Join(req.Argv, "|") != "sh|-c|cat" || req.Timeout != 120*time.Second || string(req.Stdin) != "x\n" || req.SizeClass != "medium" {
 		t.Errorf("request %+v", req)
 	}
+	// JSON Schema's "integer": a number with no fractional part.
+	for raw, want := range map[string]int{`30.0`: 30, `1e1`: 10, `120`: 120, `1`: 1} {
+		if in, err := Parse(json.RawMessage(`{"command":"true","timeout_seconds":` + raw + `}`)); err != nil || in.TimeoutSeconds != want {
+			t.Errorf("timeout_seconds %s: %+v, %v; want %d", raw, in, err, want)
+		}
+	}
 	if _, err := Parse(json.RawMessage(`{"command":"` + strings.Repeat("x", MaxCommand) + `"}`)); err != nil {
 		t.Errorf("a command of exactly the maximum: %v", err)
 	}
@@ -85,6 +91,11 @@ func TestParse(t *testing.T) {
 		"timeout 121":        `{"command":"true","timeout_seconds":121}`,
 		"timeout fraction":   `{"command":"true","timeout_seconds":1.5}`,
 		"timeout string":     `{"command":"true","timeout_seconds":"30"}`,
+		"timeout 5.5":        `{"command":"true","timeout_seconds":5.5}`,
+		"timeout string 5":   `{"command":"true","timeout_seconds":"5"}`,
+		"timeout 120.5":      `{"command":"true","timeout_seconds":120.5}`,
+		"timeout huge":       `{"command":"true","timeout_seconds":1e300}`,
+		"timeout negative":   `{"command":"true","timeout_seconds":-1}`,
 		"unknown class":      `{"command":"true","size_class":"huge"}`,
 		"env smuggled":       `{"command":"true","env":{"A":"b"}}`,
 		"argv smuggled":      `{"command":"true","argv":["rm"]}`,

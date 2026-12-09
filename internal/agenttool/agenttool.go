@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -139,10 +140,10 @@ type Input struct {
 
 // rawInput is the JSON form; pointers tell a missing field from a zero.
 type rawInput struct {
-	Command        *string `json:"command"`
-	Stdin          *string `json:"stdin"`
-	TimeoutSeconds *int    `json:"timeout_seconds"`
-	SizeClass      *string `json:"size_class"`
+	Command        *string  `json:"command"`
+	Stdin          *string  `json:"stdin"`
+	TimeoutSeconds *float64 `json:"timeout_seconds"` // a JSON number: 30 and 30.0 are both the integer 30
+	SizeClass      *string  `json:"size_class"`
 }
 
 // Parse reads and checks sandbox_run's input. Anything the schema does not
@@ -184,10 +185,16 @@ func Parse(raw json.RawMessage) (Input, error) {
 		in.Stdin = *r.Stdin
 	}
 	if r.TimeoutSeconds != nil {
-		if t := *r.TimeoutSeconds; t < 1 || t > MaxTimeoutSeconds {
-			return Input{}, fmt.Errorf("timeout_seconds is %d; it must be 1 to %d", t, MaxTimeoutSeconds)
+		// JSON Schema's "integer" is any number with no fractional part,
+		// so 30.0 is 30; 5.5 is not an integer.
+		t := *r.TimeoutSeconds
+		if t != math.Trunc(t) {
+			return Input{}, fmt.Errorf("timeout_seconds is %v; it must be a whole number of seconds", t)
 		}
-		in.TimeoutSeconds = *r.TimeoutSeconds
+		if t < 1 || t > MaxTimeoutSeconds {
+			return Input{}, fmt.Errorf("timeout_seconds is %v; it must be 1 to %d", t, MaxTimeoutSeconds)
+		}
+		in.TimeoutSeconds = int(t)
 	}
 	if r.SizeClass != nil {
 		ok := false
