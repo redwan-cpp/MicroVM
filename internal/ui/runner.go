@@ -12,6 +12,7 @@ import (
 
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 )
 
 // Running a scenario: one Run call per lane, all at once, each relayed
@@ -88,7 +89,7 @@ func (s *Server) runScenario(ctx context.Context, cancel context.CancelFunc, p *
 
 	end := &EndEvent{Seg: seg, Audit: []AuditRef{}}
 	if err := errors.Join(errs...); err != nil {
-		end.Error = s.scrub.scrub(firstError(errs).Error())
+		end.Error = s.scrub.Scrub(firstError(errs).Error())
 	}
 	entries, auditErr := audit.Tail(s.auditPath, auditLook)
 	for i, id := range ids {
@@ -97,7 +98,7 @@ func (s *Server) runScenario(ctx context.Context, cancel context.CancelFunc, p *
 		case id == "":
 			ref.Missing = "the run never started"
 		case auditErr != nil:
-			ref.Missing = "the audit log could not be read: " + s.scrub.scrub(auditErr.Error())
+			ref.Missing = "the audit log could not be read: " + s.scrub.Scrub(auditErr.Error())
 		default:
 			ref.Missing = fmt.Sprintf("not among the newest %d audit records", auditLook)
 			for _, e := range entries {
@@ -130,7 +131,7 @@ func firstError(errs []error) error {
 type laneOut struct {
 	stream string
 	buf    []byte
-	carry  utf8Carry
+	carry  textsafe.UTF8Carry
 }
 
 // recvd is one message (or the end) of a Run stream.
@@ -157,7 +158,7 @@ func (s *Server) runLane(ctx context.Context, seg, lane int, req *daemonv1.RunRe
 		}
 		s.hub.publish(&Event{Type: TypeResult, Result: &ResultEvent{
 			Seg: seg, Lane: lane, RunID: runID, Outcome: "FAILED", Mode: s.currentInfo().Mode,
-			Error: s.scrub.scrub(msg),
+			Error: s.scrub.Scrub(msg),
 		}})
 		return runID, err
 	}
@@ -179,13 +180,13 @@ func (s *Server) runLane(ctx context.Context, seg, lane int, req *daemonv1.RunRe
 	out := []*laneOut{{stream: "stdout"}, {stream: "stderr"}}
 	flush := func(final bool) {
 		for _, o := range out {
-			text := o.carry.text(o.buf)
+			text := o.carry.Text(o.buf)
 			if final {
-				text += o.carry.flush()
+				text += o.carry.Flush()
 			}
 			o.buf = o.buf[:0]
 			for len(text) > 0 {
-				piece := prefix(text, maxOutputEvent)
+				piece := textsafe.Prefix(text, maxOutputEvent)
 				text = text[len(piece):]
 				s.hub.publish(&Event{Type: TypeOutput, Output: &OutputEvent{Seg: seg, Lane: lane, Stream: o.stream, Data: piece}})
 			}
@@ -217,7 +218,7 @@ func (s *Server) runLane(ctx context.Context, seg, lane int, req *daemonv1.RunRe
 				s.hub.publish(&Event{Type: TypeState, State: &StateEvent{
 					Seg: seg, Lane: lane, RunID: runID, State: stateName(st.GetState()),
 					MS:     float64(st.GetAt().AsTime().Sub(started).Microseconds()) / 1000,
-					Detail: s.scrub.scrub(st.GetDetail()),
+					Detail: s.scrub.Scrub(st.GetDetail()),
 				}})
 			case *daemonv1.RunResponse_Stdout:
 				out[0].buf = append(out[0].buf, ev.Stdout...)
@@ -235,7 +236,7 @@ func (s *Server) runLane(ctx context.Context, seg, lane int, req *daemonv1.RunRe
 				if runID == "" {
 					runID = ev.Result.GetRunId()
 				}
-				s.hub.publish(&Event{Type: TypeResult, Result: resultEvent(seg, lane, ev.Result, s.scrub.scrub)})
+				s.hub.publish(&Event{Type: TypeResult, Result: resultEvent(seg, lane, ev.Result, s.scrub.Scrub)})
 			}
 		case <-tick.C:
 			flush(false)

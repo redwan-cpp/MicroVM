@@ -7,6 +7,7 @@ import (
 
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 )
 
 // The events are the one format between the UI server and the page: each
@@ -281,26 +282,26 @@ const maxClones = 8
 func infoEvent(r *daemonv1.InfoResponse, uiVersion string) *InfoEvent {
 	e := &InfoEvent{
 		Mode:               modeName(r.GetMode()),
-		DaemonVersion:      clean(r.GetDaemonVersion(), 200),
-		FirecrackerVersion: clean(r.GetFirecrackerVersion(), 64),
-		Arch:               clean(r.GetArch(), 32),
+		DaemonVersion:      textsafe.Clean(r.GetDaemonVersion(), 200),
+		FirecrackerVersion: textsafe.Clean(r.GetFirecrackerVersion(), 64),
+		Arch:               textsafe.Clean(r.GetArch(), 32),
 		MaxConcurrent:      int(r.GetMaxConcurrent()),
 		MaxPending:         int(r.GetMaxPending()),
 		HostKind:           hostKindName(r.GetHostKind()),
-		HostDetail:         clean(r.GetHostDetail(), 200),
+		HostDetail:         textsafe.Clean(r.GetHostDetail(), 200),
 		MaxClones:          min(int(r.GetMaxConcurrent()), maxClones),
 		UIVersion:          uiVersion,
 		Classes:            []ClassInfo{},
 	}
 	for _, c := range r.GetClasses() {
 		e.Classes = append(e.Classes, ClassInfo{
-			Name:            clean(c.GetName(), 32),
+			Name:            textsafe.Clean(c.GetName(), 32),
 			VCPUs:           int(c.GetVcpus()),
 			MemoryMiB:       int(c.GetMemoryMib()),
-			SnapshotVersion: clean(c.GetSnapshotVersion(), 64),
+			SnapshotVersion: textsafe.Clean(c.GetSnapshotVersion(), 64),
 			SnapshotCreated: c.GetSnapshotCreatedAt().AsTime().UTC(),
-			KernelVersion:   clean(c.GetKernelVersion(), 64),
-			AgentVersion:    clean(c.GetAgentVersion(), 200),
+			KernelVersion:   textsafe.Clean(c.GetKernelVersion(), 64),
+			AgentVersion:    textsafe.Clean(c.GetAgentVersion(), 200),
 			VMGenID:         c.GetVmgenid(),
 			ColdBootUS:      c.GetColdBootUs(),
 		})
@@ -363,10 +364,10 @@ func historyEvent(r *daemonv1.ListResponse) *HistoryEvent {
 			}
 		}
 		e.Runs = append(e.Runs, HistoryRun{
-			RunID: run.GetRunId(), State: stateName(run.GetState()), Class: clean(run.GetSizeClass(), 32),
+			RunID: run.GetRunId(), State: stateName(run.GetState()), Class: textsafe.Clean(run.GetSizeClass(), 32),
 			Mode: modeName(run.GetMode()), CallerUID: run.GetCallerUid(), JailedUID: run.GetJailedUid(),
 			Created: run.GetCreatedAt().AsTime().UTC(), Outcome: outcome,
-			Command: clean(strings.Join(run.GetArgv(), " "), 160),
+			Command: textsafe.Clean(strings.Join(run.GetArgv(), " "), 160),
 		})
 	}
 	return e
@@ -377,8 +378,8 @@ func auditEvent(entries []audit.Entry) *AuditEvent {
 	e := &AuditEvent{Records: []AuditRecord{}}
 	for _, a := range entries {
 		e.Records = append(e.Records, AuditRecord{
-			Kind: clean(a.Kind, 32), Time: a.Time.UTC(), RunID: clean(a.RunID, 32), Outcome: clean(a.Outcome, 32),
-			FinalState: clean(a.FinalState, 32), PrevHash: clean(a.PrevHash, 64), Hash: clean(a.Hash, 64),
+			Kind: textsafe.Clean(a.Kind, 32), Time: a.Time.UTC(), RunID: textsafe.Clean(a.RunID, 32), Outcome: textsafe.Clean(a.Outcome, 32),
+			FinalState: textsafe.Clean(a.FinalState, 32), PrevHash: textsafe.Clean(a.PrevHash, 64), Hash: textsafe.Clean(a.Hash, 64),
 		})
 	}
 	return e
