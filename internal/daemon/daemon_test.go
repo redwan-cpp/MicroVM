@@ -379,7 +379,7 @@ func auditRuns(t *testing.T, l *audit.Log) []*audit.Run {
 func TestRunStreamsEverythingInOrder(t *testing.T) {
 	h := newHarness(t, 2, 4)
 	got, err := runToEnd(t, h.client, &daemonv1.RunRequest{Argv: []string{"both"}, Env: map[string]string{"SECRET": "hunter2"},
-		Stdin: []byte("private input")})
+		Stdin: []byte("private input"), Client: `mcp:claude-code "x"`})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -418,6 +418,10 @@ func TestRunStreamsEverythingInOrder(t *testing.T) {
 		a.CallerUID != uint32(os.Getuid()) || a.Mode != "rootless" || a.SnapshotVersion == "" || a.StdinBytes != 13 { //nolint:gosec // G115: a UID
 		t.Errorf("audit record %+v", a)
 	}
+	// The self-reported label is recorded as sent, next to the real UID.
+	if a.ClientClaimed != `mcp:claude-code "x"` {
+		t.Errorf("audit client_claimed = %q", a.ClientClaimed)
+	}
 	if len(a.Transitions) != 5 || a.Transitions[4].State != "STOPPING" {
 		t.Errorf("audit transitions %+v, want PENDING..STOPPING (the record is written before DONE)", a.Transitions)
 	}
@@ -436,8 +440,12 @@ func TestRunStreamsEverythingInOrder(t *testing.T) {
 	}
 	info, err := h.client.Get(ctx, &daemonv1.GetRequest{RunId: r.GetRunId()})
 	if err != nil || info.GetRun().GetState() != daemonv1.RunState_RUN_STATE_DONE || len(info.GetRun().GetTransitions()) != 6 ||
-		info.GetRun().GetCallerUid() != uint32(os.Getuid()) || info.GetRun().GetResult().GetExitCode() != 3 { //nolint:gosec // G115: a UID
+		info.GetRun().GetCallerUid() != uint32(os.Getuid()) || info.GetRun().GetResult().GetExitCode() != 3 || //nolint:gosec // G115: a UID
+		info.GetRun().GetClientClaimed() != `mcp:claude-code "x"` {
 		t.Errorf("Get = %v, %v", info, err)
+	}
+	if !strings.Contains(h.logs.String(), `via "mcp:claude-code \"x\"" (claimed)`) {
+		t.Errorf("the daemon's log line lacks the claimed client: %s", h.logs.String())
 	}
 	for _, all := range []bool{false, true} {
 		list, err := h.client.List(ctx, &daemonv1.ListRequest{All: all})
@@ -507,6 +515,11 @@ func TestRunRejectsBadRequests(t *testing.T) {
 		"big output cap":  {&daemonv1.RunRequest{Argv: []string{"echo"}, MaxOutputBytes: 17 << 20}, codes.InvalidArgument},
 		"stdin too big":   {&daemonv1.RunRequest{Argv: []string{"echo"}, Stdin: make([]byte, 960<<10+1)}, codes.InvalidArgument},
 		"unknown fields":  {unknown, codes.InvalidArgument},
+		"tab in client":   {&daemonv1.RunRequest{Argv: []string{"echo"}, Client: "mcp:\tx"}, codes.InvalidArgument},
+		"newline client":  {&daemonv1.RunRequest{Argv: []string{"echo"}, Client: "cli\nrun r-1: DONE"}, codes.InvalidArgument},
+		"non-ASCII":       {&daemonv1.RunRequest{Argv: []string{"echo"}, Client: "mcp:cl\u0430ude"}, codes.InvalidArgument},
+		"DEL in client":   {&daemonv1.RunRequest{Argv: []string{"echo"}, Client: "ui\x7f"}, codes.InvalidArgument},
+		"65-byte client":  {&daemonv1.RunRequest{Argv: []string{"echo"}, Client: strings.Repeat("c", 65)}, codes.InvalidArgument},
 		"message too big": {&daemonv1.RunRequest{Argv: []string{"echo", strings.Repeat("x", MaxRecvMsgSize)}}, codes.ResourceExhausted},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -516,13 +529,32 @@ func TestRunRejectsBadRequests(t *testing.T) {
 			}
 		})
 	}
-	// The largest stdin is fine.
+	// A 64-byte label with both ends of the range (space and ~) is
+	// fine, and so is the largest stdin.
+	label := (" ~" + strings.Repeat("!azAZ09._:-", 6))[:64]
+	if got, err := runToEnd(t, h.client, &daemonv1.RunRequest{Argv: []string{"echo"}, Client: label}); err != nil ||
+		got.result.GetOutcome() != daemonv1.Outcome_OUTCOME_EXITED {
+		t.Errorf("Run with a 64-byte client label: %v", err)
+	}
 	if got, err := runToEnd(t, h.client, &daemonv1.RunRequest{Argv: []string{"echo"}, Stdin: make([]byte, 960<<10)}); err != nil ||
 		got.result.GetOutcome() != daemonv1.Outcome_OUTCOME_EXITED {
 		t.Errorf("Run with 960 KiB of stdin: %v", err)
 	}
-	if _, _, restores, _ := h.cloner.stats(); restores != 1 {
-		t.Errorf("%d restores, want 1: no rejected request may get a clone", restores)
+	if _, _, restores, _ := h.cloner.stats(); restores != 2 {
+		t.Errorf("%d restores, want 2: no rejected request may get a clone", restores)
+	}
+}
+
+func TestCheckClient(t *testing.T) {
+	for _, ok := range []string{"", "cli", "ui", "mcp:claude-code", "ask:claude-sonnet-5-5", " ~", strings.Repeat("x", MaxClientLen)} {
+		if err := CheckClient(ok); err != nil {
+			t.Errorf("CheckClient(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"a\tb", "a\nb", "\x1b[31m", "nul\x00", "del\x7f", "caf\u00e9", "\xff", strings.Repeat("x", MaxClientLen+1)} {
+		if err := CheckClient(bad); err == nil {
+			t.Errorf("CheckClient(%q) = nil, want an error", bad)
+		}
 	}
 }
 

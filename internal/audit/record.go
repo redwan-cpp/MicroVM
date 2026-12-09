@@ -50,6 +50,13 @@ type Run struct {
 	// CallerUID is the UID of the process that asked for the run, from
 	// the socket (SO_PEERCRED).
 	CallerUID uint32 `json:"caller_uid"`
+	// ClientClaimed is the label the caller gave itself
+	// (RunRequest.client, for example "cli" or "mcp:claude-code"),
+	// exactly as sent, or empty. It is self-reported, never an identity:
+	// CallerUID is who called. Records written before it existed have
+	// no such field and still verify (the hash covers the bytes as
+	// written).
+	ClientClaimed string `json:"client_claimed,omitempty"`
 	// DaemonVersion is the sandboxd build that ran it.
 	DaemonVersion string `json:"daemon_version"`
 

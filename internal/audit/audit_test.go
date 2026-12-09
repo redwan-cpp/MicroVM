@@ -96,6 +96,29 @@ func TestChainVerifies(t *testing.T) {
 	}
 }
 
+func TestClientClaimedIsOptional(t *testing.T) {
+	// A record from before client_claimed existed (no such field) and one
+	// with it chain together and verify; the field is left out when empty.
+	dir := writeChain(t, 1)
+	l, err := Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := runRecord("r-0000000000000001")
+	rec.Run.ClientClaimed = "mcp:claude-code"
+	if err := l.Append(rec); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	if sum, err := Verify(Path(dir)); err != nil || sum.Records != 2 {
+		t.Errorf("Verify = %+v, %v; want 2 records", sum, err)
+	}
+	lines := readLines(t, dir)
+	if bytes.Contains(lines[0], []byte("client_claimed")) || !bytes.Contains(lines[1], []byte(`"client_claimed":"mcp:claude-code"`)) {
+		t.Errorf("lines:\n%s%s", lines[0], lines[1])
+	}
+}
+
 func TestReopenContinuesTheChain(t *testing.T) {
 	dir := writeChain(t, 2)
 	l, err := Open(dir, nil)

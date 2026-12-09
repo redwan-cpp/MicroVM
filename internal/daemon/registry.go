@@ -32,6 +32,7 @@ type runEntry struct {
 	class     string
 	mode      daemonv1.Mode
 	callerUID uint32
+	client    string // RunRequest.client: self-reported, checked by CheckClient
 	machine   *run.Machine
 	events    *eventQueue
 	cancel    func(error) // stops the run, with a reason
@@ -203,15 +204,16 @@ func (r *registry) info(e *runEntry) *daemonv1.RunInfo {
 	r.mu.Unlock()
 	trs := e.machine.Transitions()
 	info := &daemonv1.RunInfo{
-		RunId:     e.id,
-		State:     stateToProto(trs[len(trs)-1].State),
-		SizeClass: e.class,
-		Mode:      e.mode,
-		Argv:      e.argv,
-		CallerUid: e.callerUID,
-		CreatedAt: timestamp(e.machine.Created()),
-		Result:    res,
-		JailedUid: jailedUID,
+		RunId:         e.id,
+		State:         stateToProto(trs[len(trs)-1].State),
+		SizeClass:     e.class,
+		Mode:          e.mode,
+		Argv:          e.argv,
+		CallerUid:     e.callerUID,
+		CreatedAt:     timestamp(e.machine.Created()),
+		Result:        res,
+		JailedUid:     jailedUID,
+		ClientClaimed: e.client,
 	}
 	for _, t := range trs {
 		info.Transitions = append(info.Transitions, transitionToProto(e.id, t))
