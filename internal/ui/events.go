@@ -238,15 +238,19 @@ type HistoryEvent struct {
 
 // HistoryRun is one run, as `sandboxctl ps` shows it.
 type HistoryRun struct {
-	RunID     string    `json:"run_id"`
-	State     string    `json:"state"`
-	Class     string    `json:"class"`
-	Mode      string    `json:"mode"`
-	CallerUID uint32    `json:"caller_uid"`
-	JailedUID uint32    `json:"jailed_uid,omitempty"`
-	Created   time.Time `json:"created"`
-	Outcome   string    `json:"outcome"`
-	Command   string    `json:"command"`
+	RunID     string `json:"run_id"`
+	State     string `json:"state"`
+	Class     string `json:"class"`
+	Mode      string `json:"mode"`
+	CallerUID uint32 `json:"caller_uid"`
+	// ClientClaimed is the label the run's caller gave itself ("cli",
+	// "ui", "mcp:..."): self-reported, so the page shows it only after
+	// CallerUID and marked as claimed.
+	ClientClaimed string    `json:"client_claimed,omitempty"`
+	JailedUID     uint32    `json:"jailed_uid,omitempty"`
+	Created       time.Time `json:"created"`
+	Outcome       string    `json:"outcome"`
+	Command       string    `json:"command"`
 }
 
 // NoticeEvent is a message for the presenter.
@@ -366,7 +370,8 @@ func historyEvent(r *daemonv1.ListResponse) *HistoryEvent {
 		e.Runs = append(e.Runs, HistoryRun{
 			RunID: run.GetRunId(), State: stateName(run.GetState()), Class: textsafe.Clean(run.GetSizeClass(), 32),
 			Mode: modeName(run.GetMode()), CallerUID: run.GetCallerUid(), JailedUID: run.GetJailedUid(),
-			Created: run.GetCreatedAt().AsTime().UTC(), Outcome: outcome,
+			ClientClaimed: textsafe.Clean(run.GetClientClaimed(), 64),
+			Created:       run.GetCreatedAt().AsTime().UTC(), Outcome: outcome,
 			Command: textsafe.Clean(strings.Join(run.GetArgv(), " "), 160),
 		})
 	}

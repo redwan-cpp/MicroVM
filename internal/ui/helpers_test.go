@@ -132,7 +132,8 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 	}
 	f.mu.Lock()
 	f.runs = append(f.runs, &daemonv1.RunInfo{RunId: id, State: daemonv1.RunState_RUN_STATE_DONE, Argv: req.GetArgv(),
-		Mode: daemonv1.Mode_MODE_ROOTLESS, SizeClass: req.GetSizeClass(), CreatedAt: timestamppb.Now(), Result: res})
+		Mode: daemonv1.Mode_MODE_ROOTLESS, SizeClass: req.GetSizeClass(), CreatedAt: timestamppb.Now(), Result: res,
+		CallerUid: 1000, ClientClaimed: req.GetClient()})
 	f.mu.Unlock()
 	if err := state(daemonv1.RunState_RUN_STATE_DONE, ""); err != nil {
 		return err

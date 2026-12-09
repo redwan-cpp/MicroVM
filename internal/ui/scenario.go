@@ -77,6 +77,10 @@ var scenarios = []scenario{
 // customID is the custom command box's scenario.
 const customID = "custom"
 
+// clientLabel is the label the page's runs carry (RunRequest.client):
+// self-reported, shown after the caller's UID in ps and the history.
+const clientLabel = "ui"
+
 // The custom command box's limits (the daemon has its own, and checks
 // them again).
 const (
@@ -179,6 +183,7 @@ func expand(req runRequest, info *InfoEvent) (*plan, error) {
 		p.event.Argv = append(p.event.Argv, argv)
 		p.reqs = append(p.reqs, &daemonv1.RunRequest{
 			Argv: argv, SizeClass: class, TimeoutMs: p.event.TimeoutMS, MaxOutputBytes: sc.maxOutput,
+			Client: clientLabel,
 		})
 	}
 	return p, nil

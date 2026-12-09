@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 )
 
 // reply is one answer of the handler.
@@ -314,6 +316,36 @@ func TestScenarioOverHTTPAndSSE(t *testing.T) {
 	}
 	if n != 3 {
 		t.Errorf("a late page got %d results, want 3", n)
+	}
+}
+
+func TestRunsAreLabelledUIAndHistoryShowsTheClaim(t *testing.T) {
+	e := newEnv(t, "")
+	st := e.events()
+	if resp, body := e.post("/api/run", `{"scenario":"demo1"}`); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/run: %d %s", resp.StatusCode, body)
+	}
+	evs := st.until(t, endOf(1))
+	for _, r := range e.fake.requests() {
+		if r.GetClient() != "ui" {
+			t.Errorf("a request labelled %q, want \"ui\"", r.GetClient())
+		}
+	}
+	// The history (polled before the scenario's end) carries the label
+	// next to the real UID, as a separate field.
+	var h *HistoryEvent
+	for _, ev := range evs {
+		if ev.Type == TypeHistory {
+			h = ev.History
+		}
+	}
+	if h == nil || len(h.Runs) != 3 || h.Runs[0].CallerUID != 1000 || h.Runs[0].ClientClaimed != "ui" {
+		t.Errorf("history %+v", h)
+	}
+	// A label is cleaned and capped like any other daemon text.
+	got := historyEvent(&daemonv1.ListResponse{Runs: []*daemonv1.RunInfo{{RunId: "r-1", ClientClaimed: "x\x1b[2J" + strings.Repeat("y", 100)}}})
+	if c := got.Runs[0].ClientClaimed; strings.Contains(c, "\x1b") || len(c) > 64+len("…") {
+		t.Errorf("historyEvent client_claimed = %q", c)
 	}
 }
 
