@@ -469,7 +469,7 @@ func TestMCPWithoutADaemonKeepsStdoutPure(t *testing.T) {
 			t.Errorf("stdout line is not JSON-RPC: %q", line)
 		}
 	}
-	if !strings.Contains(stdout, `"id":null,"error":{"code":-32700`) || !strings.Contains(lines[1], `"sandbox_run"`) {
+	if !strings.Contains(stdout, `"id":null,"error":{"code":-32700`) || !strings.Contains(stdout, `"id":2,"result":{"tools":[{"name":"sandbox_run"`) {
 		t.Errorf("stdout:\n%s", stdout)
 	}
 }

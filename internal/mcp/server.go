@@ -278,7 +278,14 @@ func (s *Server) handle(ctx context.Context, line []byte) {
 	case "ping":
 		s.reply(m.ID, struct{}{})
 	case "tools/list":
-		s.reply(m.ID, map[string]any{"tools": s.tools(ctx)})
+		// Off the read loop: the description asks the daemon for its mode,
+		// and a daemon that hangs must not hold up ping or a cancel.
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer s.recoverTo(m.ID)
+			s.reply(m.ID, map[string]any{"tools": s.tools(ctx)})
+		}()
 	case "tools/call":
 		s.call(ctx, m)
 	default:
@@ -437,12 +444,7 @@ func (s *Server) call(ctx context.Context, m message) {
 			s.mu.Unlock()
 			cancel()
 		}()
-		defer func() {
-			if v := recover(); v != nil {
-				s.Log.Printf("mcp: tools/call panicked: %v\n%s", v, debug.Stack())
-				s.fail(m.ID, codeInternal, "internal error")
-			}
-		}()
+		defer s.recoverTo(m.ID)
 		var res callResult
 		switch p.Name {
 		case agenttool.Name:
@@ -462,6 +464,16 @@ func (s *Server) call(ctx context.Context, m message) {
 		}
 		s.reply(m.ID, res)
 	}()
+}
+
+// recoverTo turns a panic in a request's goroutine into an internal
+// error for that request, and a log line; the server goes on. Use it
+// deferred.
+func (s *Server) recoverTo(id json.RawMessage) {
+	if v := recover(); v != nil {
+		s.Log.Printf("mcp: a request panicked: %v\n%s", v, debug.Stack())
+		s.fail(id, codeInternal, "internal error")
+	}
 }
 
 // info is sandbox_info.

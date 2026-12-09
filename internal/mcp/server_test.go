@@ -29,6 +29,8 @@ import (
 type fakeDaemon struct {
 	daemonv1.UnimplementedSandboxServiceServer
 
+	hangInfo bool // Info waits until its call ends
+
 	mu        sync.Mutex
 	labels    []string
 	cancelled int
@@ -61,7 +63,11 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 		Timings: &daemonv1.Timings{RestoreUs: 18000, ExecUs: 1000, TotalUs: 90000}}}})
 }
 
-func (f *fakeDaemon) Info(context.Context, *daemonv1.InfoRequest) (*daemonv1.InfoResponse, error) {
+func (f *fakeDaemon) Info(ctx context.Context, _ *daemonv1.InfoRequest) (*daemonv1.InfoResponse, error) {
+	if f.hangInfo {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &daemonv1.InfoResponse{Mode: daemonv1.Mode_MODE_ROOTLESS, Arch: "x86_64", MaxConcurrent: 4,
 		Classes: []*daemonv1.ClassInfo{{Name: "small", Vcpus: 1, MemoryMib: 256}}}, nil
 }
@@ -84,8 +90,12 @@ type session struct {
 
 func newSession(t *testing.T, withDaemon bool) *session {
 	t.Helper()
+	return newSessionWith(t, withDaemon, &fakeDaemon{})
+}
+
+func newSessionWith(t *testing.T, withDaemon bool, fake *fakeDaemon) *session {
+	t.Helper()
 	runner := &sandboxrun.Runner{}
-	fake := &fakeDaemon{}
 	if withDaemon {
 		dir, err := os.MkdirTemp("", "mcp-") // short: socket paths
 		if err != nil {
@@ -433,5 +443,22 @@ func TestABrokenStdoutEndsTheSession(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve went on after stdout broke")
+	}
+}
+
+func TestAHangingDaemonDoesNotHoldUpTheReadLoop(t *testing.T) {
+	s := newSessionWith(t, true, &fakeDaemon{hangInfo: true})
+	s.initialize(LatestVersion)
+	start := time.Now()
+	s.request(2, "tools/list", "")
+	s.request(3, "ping", "")
+	if r := s.next(); string(r.ID) != "3" || time.Since(start) > time.Second {
+		t.Fatalf("ping answered %+v after %v; want it first, within 1 s", r, time.Since(start))
+	}
+	// tools/list still answers, once Info gives up, without the mode.
+	r := s.next()
+	if string(r.ID) != "2" || r.Error != nil || !strings.Contains(string(r.Result), "sandbox_run") ||
+		strings.Contains(string(r.Result), "rootless mode") {
+		t.Errorf("tools/list with a hanging daemon: %+v", r)
 	}
 }
