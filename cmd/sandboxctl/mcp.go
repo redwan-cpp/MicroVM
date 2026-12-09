@@ -68,7 +68,9 @@ func (c *client) mcpCmd(args []string) int {
 	}
 	logger := log.New(c.env.stderr, "sandboxctl mcp: ", log.LstdFlags)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// SIGHUP too: a dropped SSH session (the Mac wrapper) ends the session
+	// cleanly, and a daemon it started is stopped.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	socket := sandboxrun.SocketPath(c.socket, c.env.getenv)
