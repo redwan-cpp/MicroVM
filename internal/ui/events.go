@@ -244,13 +244,16 @@ type HistoryRun struct {
 	Mode      string `json:"mode"`
 	CallerUID uint32 `json:"caller_uid"`
 	// ClientClaimed is the label the run's caller gave itself ("cli",
-	// "ui", "mcp:..."): self-reported, so the page shows it only after
-	// CallerUID and marked as claimed.
-	ClientClaimed string    `json:"client_claimed,omitempty"`
-	JailedUID     uint32    `json:"jailed_uid,omitempty"`
-	Created       time.Time `json:"created"`
-	Outcome       string    `json:"outcome"`
-	Command       string    `json:"command"`
+	// "ui", "mcp:..."): self-reported, cleaned, at most 64 bytes.
+	ClientClaimed string `json:"client_claimed,omitempty"`
+	// Caller is what the page shows as the caller, made here once by
+	// textsafe.Caller (as sandboxctl ps does): the UID, then the label
+	// quoted and marked as claimed. The page sets it as text only.
+	Caller    string    `json:"caller,omitempty"`
+	JailedUID uint32    `json:"jailed_uid,omitempty"`
+	Created   time.Time `json:"created"`
+	Outcome   string    `json:"outcome"`
+	Command   string    `json:"command"`
 }
 
 // NoticeEvent is a message for the presenter.
@@ -371,6 +374,7 @@ func historyEvent(r *daemonv1.ListResponse) *HistoryEvent {
 			RunID: run.GetRunId(), State: stateName(run.GetState()), Class: textsafe.Clean(run.GetSizeClass(), 32),
 			Mode: modeName(run.GetMode()), CallerUID: run.GetCallerUid(), JailedUID: run.GetJailedUid(),
 			ClientClaimed: textsafe.Clean(run.GetClientClaimed(), 64),
+			Caller:        textsafe.Caller(run.GetCallerUid(), run.GetClientClaimed()),
 			Created:       run.GetCreatedAt().AsTime().UTC(), Outcome: outcome,
 			Command: textsafe.Clean(strings.Join(run.GetArgv(), " "), 160),
 		})

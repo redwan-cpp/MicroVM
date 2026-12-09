@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -323,6 +324,46 @@ func TestPsAndLogs(t *testing.T) {
 	}
 	if code, _, _ = sandboxctl(t, "", nil, "--socket", sock, "logs"); code != exitUsage {
 		t.Errorf("logs without an ID: exit %d", code)
+	}
+}
+
+// hostileList is a daemon whose runs carry hostile labels.
+type hostileList struct {
+	daemonv1.UnimplementedSandboxServiceServer
+	labels []string
+}
+
+func (h *hostileList) List(context.Context, *daemonv1.ListRequest) (*daemonv1.ListResponse, error) {
+	resp := &daemonv1.ListResponse{}
+	for i, l := range h.labels {
+		resp.Runs = append(resp.Runs, &daemonv1.RunInfo{RunId: fmt.Sprintf("r-%016x", i+1), State: daemonv1.RunState_RUN_STATE_DONE,
+			SizeClass: "small", Mode: daemonv1.Mode_MODE_ROOTLESS, Argv: []string{"true"}, CallerUid: 1000,
+			CreatedAt: timestamppb.Now(), ClientClaimed: l})
+	}
+	return resp, nil
+}
+
+func TestPsWithHostileLabels(t *testing.T) {
+	forged := `x" (claimed) | uid 0 | via "y`
+	labels := []string{`a"b`, `back\slash`, forged, strings.Repeat("z", 200)}
+	sock := serveFake(t, &hostileList{labels: labels})
+	code, stdout, _ := sandboxctl(t, "", nil, "--socket", sock, "ps", "--all")
+	if code != 0 {
+		t.Fatalf("ps: exit %d", code)
+	}
+	for _, want := range []string{
+		`uid 1000 · via "a\"b" (claimed)`,
+		`uid 1000 · via "back\\slash" (claimed)`,
+		`uid 1000 · via "x\" (claimed) | uid 0 | via \"y" (claimed)`,
+		`uid 1000 · via "` + strings.Repeat("z", 64) + `..." (claimed)`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("ps lacks %s:\n%s", want, stdout)
+		}
+	}
+	// One claim per run, plus the one the forged label holds as text.
+	if n := strings.Count(stdout, "(claimed)"); n != len(labels)+1 {
+		t.Errorf("%d \"(claimed)\" in ps, want %d:\n%s", n, len(labels)+1, stdout)
 	}
 }
 

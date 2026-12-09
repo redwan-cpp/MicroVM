@@ -761,14 +761,6 @@
 
   // ---- History ---------------------------------------------------------
 
-  // callerText is who asked for a run: the UID sandboxd took from the
-  // socket, then the self-reported label, if any, marked as claimed.
-  function callerText(r) {
-    let s = 'uid ' + String(r.caller_uid);
-    if (r.client_claimed) s += ' · via "' + String(r.client_claimed) + '" (claimed)';
-    return s;
-  }
-
   function renderHistory(h) {
     const d = S.dom;
     clear(d.history);
@@ -791,9 +783,11 @@
       tr.appendChild(el('td', null, r.state));
       tr.appendChild(el('td', null, r.outcome));
       tr.appendChild(el('td', null, r.mode + (r.jailed_uid ? ' as ' + r.jailed_uid : '')));
-      // The caller is the UID from the socket; a tool's own label comes
-      // after it, marked as claimed, since any caller may claim any label.
-      tr.appendChild(el('td', null, callerText(r)));
+      // The caller text is made by the server (textsafe.Caller, as in
+      // sandboxctl ps): the UID from the socket, then the label quoted and
+      // marked as claimed. Recordings made before it existed show the
+      // bare UID.
+      tr.appendChild(el('td', null, r.caller ? r.caller : String(r.caller_uid)));
       tr.appendChild(el('td', null, clock(r.created)));
       const cmd = String(r.command || '');
       tr.appendChild(el('td', 'cmd', cmd.length > 70 ? cmd.slice(0, 67) + '…' : cmd));

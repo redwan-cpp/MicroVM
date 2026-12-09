@@ -87,3 +87,27 @@ func TestPrefixAndCut(t *testing.T) {
 		t.Errorf("Cut = %q", got)
 	}
 }
+
+func TestCaller(t *testing.T) {
+	forged := `x" (claimed) | uid 0 | via "y`
+	for label, want := range map[string]string{
+		"":                                 "uid 1000",
+		"mcp:claude-code":                  `uid 1000 · via "mcp:claude-code" (claimed)`,
+		`a"b`:                              `uid 1000 · via "a\"b" (claimed)`,
+		`back\slash`:                       `uid 1000 · via "back\\slash" (claimed)`,
+		forged:                             `uid 1000 · via "x\" (claimed) | uid 0 | via \"y" (claimed)`,
+		"esc\x1b[2J\n":                     `uid 1000 · via "esc\x1b[2J\n" (claimed)`,
+		"rlo" + string(rune(0x202e)) + "x": `uid 1000 · via "rlo\` + `u202ex" (claimed)`,
+		strings.Repeat("L", 100):           `uid 1000 · via "` + strings.Repeat("L", 64) + `..." (claimed)`,
+	} {
+		got := Caller(1000, label)
+		if got != want {
+			t.Errorf("Caller(%q) = %s, want %s", label, got, want)
+		}
+		// Exactly one claim, and the label never closes its quotes early:
+		// after "via ", the next unescaped quote is the last one.
+		if label != "" && (strings.Count(got, "(claimed)") != strings.Count(label, "(claimed)")+1 || !strings.HasSuffix(got, `" (claimed)`)) {
+			t.Errorf("Caller(%q) = %s: the label escaped its quotes", label, got)
+		}
+	}
+}

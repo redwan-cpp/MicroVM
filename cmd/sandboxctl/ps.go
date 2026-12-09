@@ -13,6 +13,7 @@ import (
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 	"github.com/redwan-cpp/MicroVM/internal/state"
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 	"github.com/redwan-cpp/MicroVM/internal/vmm"
 )
 
@@ -31,14 +32,10 @@ label, so it is never an identity.
 `
 
 // caller shows who asked for a run: the UID from the socket, then the
-// self-reported label, if any, marked as claimed (%q escapes anything
-// the daemon should have refused).
+// self-reported label, if any, quoted and marked as claimed
+// (textsafe.Caller, which the demo page's history uses too).
 func caller(r *daemonv1.RunInfo) string {
-	s := fmt.Sprintf("uid %d", r.GetCallerUid())
-	if c := r.GetClientClaimed(); c != "" {
-		s += fmt.Sprintf(" · via %q (claimed)", c)
-	}
-	return s
+	return textsafe.Caller(r.GetCallerUid(), r.GetClientClaimed())
 }
 
 // ps is `sandboxctl ps [--all] [RUN_ID]`: a table of runs, or one run in

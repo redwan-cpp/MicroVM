@@ -12,9 +12,11 @@
 package textsafe
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -93,6 +95,32 @@ func Prefix(s string, n int) string {
 // use them to make one thing look like another.
 func IsBidiControl(r rune) bool {
 	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0x200E || r == 0x200F
+}
+
+// MaxClaimedLabel is the most of a claimed client label Caller shows,
+// in bytes (the daemon accepts at most 64).
+const MaxClaimedLabel = 64
+
+// Caller is the one way a run's caller is shown, in `sandboxctl ps` and
+// on the demo page: the UID the daemon took from the socket, then, if
+// the caller gave one, its self-reported label after it, quoted with
+// strconv.Quote and marked as claimed:
+//
+//	uid 1000 · via "mcp:claude-code" (claimed)
+//
+// The label comes from any local program, so it is cut to
+// MaxClaimedLabel bytes and quoted: a quote, a backslash or a control
+// character in it is escaped, and it can never close its quotes and
+// look like a second identity.
+func Caller(uid uint32, claimed string) string {
+	s := fmt.Sprintf("uid %d", uid)
+	if claimed != "" {
+		if len(claimed) > MaxClaimedLabel {
+			claimed = Prefix(claimed, MaxClaimedLabel) + "..."
+		}
+		s += " · via " + strconv.Quote(claimed) + " (claimed)"
+	}
+	return s
 }
 
 // Scrubber removes host paths from texts the daemon writes (an error
