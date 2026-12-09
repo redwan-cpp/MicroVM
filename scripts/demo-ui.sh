@@ -16,7 +16,9 @@
 #                                        picks a free one, and the page's address says which)
 #
 # The state folder is $MICROVM_STATE_DIR (default guest/out/state). In rootless
-# mode $SANDBOXD_SOCKET picks another socket than the default one.
+# mode $SANDBOXD_SOCKET picks another socket than the default one. If a sandboxd
+# already answers on the socket (an AI agent's `sandboxctl mcp --autostart`, say),
+# the page uses it and never stops it: whoever started it does.
 # Needs: make firecracker, make guest (they download; run them before the talk).
 set -euo pipefail
 
@@ -96,13 +98,18 @@ echo
 echo "${Y}\$ make build snapshots${N}   ${D}(as you: the programs, the guest image, one snapshot per size class)${N}"
 make --no-print-directory build snapshots
 
-if [[ -S "${SOCKET}" ]] && bin/sandboxctl ps > /dev/null 2>&1; then
-  die "a sandboxd already listens on ${SOCKET}; stop it first"
+# A daemon that already answers on this socket (one started by the agent's
+# `sandboxctl mcp --autostart`, say) is used as it is, so the page and the
+# agent share one daemon and the page shows the agent's runs. The page
+# never stops a daemon it did not start.
+ADOPTED=0
+if [[ -S "${SOCKET}" ]] && bin/sandboxctl --socket "${SOCKET}" ps > /dev/null 2>&1; then
+  ADOPTED=1
 fi
 
 # In jailer mode, say exactly what runs as root, then make sure sudo will
 # not stop to ask for a password halfway through.
-if ((JAILER)); then
+if ((JAILER && !ADOPTED)); then
   echo
   echo "${B}Jailer mode${N}: the daemon needs root (the jailer creates chroots, device files and cgroups)."
   echo "This is the only command that runs as root, a binary built by you:"
@@ -170,24 +177,31 @@ stop_daemon() {
 }
 trap 'stop_daemon || true; rm -f "${LOG}"' EXIT
 
-echo
-echo "${Y}\$ ${DAEMON_CMD} &${N}"
-if ((JAILER)); then
-  sudo -n bin/sandboxd serve --jailer --state-dir "${STATE}" --socket-group "$(id -g)" --max-concurrent 8 > "${LOG}" 2>&1 &
+if ((ADOPTED)); then
+  echo
+  echo "${B}A sandboxd already answers on ${SOCKET}${N}: the page uses it (the page shows its mode)."
+  echo "${D}It was started elsewhere (for example by sandboxctl mcp --autostart), so this script will not stop it,${N}"
+  echo "${D}and the page stops working if whoever started it stops it.${N}"
 else
-  bin/sandboxd serve --state-dir "${STATE}" "${SOCKET_ARGS[@]}" --max-concurrent 8 > "${LOG}" 2>&1 &
+  echo
+  echo "${Y}\$ ${DAEMON_CMD} &${N}"
+  if ((JAILER)); then
+    sudo -n bin/sandboxd serve --jailer --state-dir "${STATE}" --socket-group "$(id -g)" --max-concurrent 8 > "${LOG}" 2>&1 &
+  else
+    bin/sandboxd serve --state-dir "${STATE}" "${SOCKET_ARGS[@]}" --max-concurrent 8 > "${LOG}" 2>&1 &
+  fi
+  DAEMON_PID=$!
+  for _ in $(seq 600); do
+    daemon_answers && break
+    daemon_alive || break
+    sleep 0.1
+  done
+  daemon_answers || {
+    cat "${LOG}" >&2
+    die "the daemon did not start (its log is above)"
+  }
+  sed 's/^/   /' "${LOG}"
 fi
-DAEMON_PID=$!
-for _ in $(seq 600); do
-  daemon_answers && break
-  daemon_alive || break
-  sleep 0.1
-done
-daemon_answers || {
-  cat "${LOG}" >&2
-  die "the daemon did not start (its log is above)"
-}
-sed 's/^/   /' "${LOG}"
 
 # --- The page, in the foreground: Ctrl-C ends it ------------------------------
 args=(ui --listen "${LISTEN}" --state-dir "${STATE}")

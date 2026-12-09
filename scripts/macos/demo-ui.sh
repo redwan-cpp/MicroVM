@@ -13,7 +13,11 @@
 #   scripts/macos/demo-ui.sh --check          only check this Mac (chip, macOS, Lima)
 #
 # Ctrl-C, or closing the Terminal window, stops the page, then the daemon,
-# and every clone is destroyed, as with make demo-ui on Linux. If the stop
+# and every clone is destroyed, as with make demo-ui on Linux. The daemon
+# listens on ~/.microvm-ui/sandboxd.sock in the VM, the socket the agent's
+# MCP server (scripts/macos/mcp.sh) uses too, so the page shows the
+# agent's runs. If the agent started that daemon first, the page uses it
+# and leaves it running: the agent's session stops it when it ends. If the stop
 # does not happen (the Mac sleeps, the shell is killed), --stop does it
 # later: the page keeps running in the VM until then. The page's
 # address carries its token once; the page then sets a cookie and sends
@@ -25,7 +29,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 VM="${MICROVM_VM:-microvm}"
@@ -131,7 +135,7 @@ if kill -0 "${pid}" 2>/dev/null; then
 fi
 rm -f "${pidfile}"
 tail -n 3 guest/out/demo-ui-mac.log
-echo "the page and its daemon stopped in the VM"'
+echo "the page stopped in the VM, and its daemon if the page had started it"'
 
 stop_in_vm() {
   "${VM_SH}" /bin/bash -c "${IN_VM_STOP}" stop </dev/null
@@ -216,7 +220,7 @@ fi
       say "==> On this Mac, open: ${url}"
       say "    (Lima forwards the VM's 127.0.0.1:${PORT} to this Mac's 127.0.0.1:${PORT}."
       say "    The token is in the address once; the page then moves to / and keeps a cookie.)"
-      say "    Ctrl-C here stops the page and the daemon in the VM."
+      say "    Ctrl-C here stops the page in the VM, and the daemon if the page started it."
       say ""
       if ((OPEN)); then
         open "${url}" || true
