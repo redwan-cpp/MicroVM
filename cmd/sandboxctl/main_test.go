@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -394,5 +395,56 @@ func TestUICommand(t *testing.T) {
 	}
 	if code, _, stderr := sandboxctl(t, "", nil, "ui", "export", "--from", bad); code != 1 || !strings.Contains(stderr, "unknown field") {
 		t.Errorf("export of a file that is not a recording: exit %d, %q", code, stderr)
+	}
+}
+
+func TestMCPWithoutADaemonKeepsStdoutPure(t *testing.T) {
+	// No daemon at the socket: the server still answers, every call says
+	// what is wrong, and stdout holds JSON-RPC lines only (the dial error
+	// and the logs go to stderr).
+	stdin := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_info"}}
+{oops
+`
+	code, stdout, stderr := sandboxctl(t, stdin, nil, "--socket", filepath.Join(t.TempDir(), "none.sock"), "mcp")
+	if code != 0 || !strings.Contains(stderr, "sandboxd is not running") {
+		t.Errorf("mcp: exit %d, stderr %q", code, stderr)
+	}
+	// The tools/call may or may not answer before stdin ends (at the end
+	// the session cancels what still runs, and a client that closed its
+	// side gets no more answers); the rest always does.
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != 3 && len(lines) != 4 {
+		t.Fatalf("%d stdout lines, want 3 or 4:\n%s", len(lines), stdout)
+	}
+	for _, line := range lines {
+		var m struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &m); err != nil || m.JSONRPC != "2.0" || len(m.ID) == 0 {
+			t.Errorf("stdout line is not JSON-RPC: %q", line)
+		}
+	}
+	if !strings.Contains(stdout, `"id":null,"error":{"code":-32700`) || !strings.Contains(lines[1], `"sandbox_run"`) {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestAutostartSocket(t *testing.T) {
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if s, err := autostartSocket("/f.sock", get(nil)); s != "/f.sock" || err != nil {
+		t.Errorf("flag: %s %v", s, err)
+	}
+	if s, err := autostartSocket("", get(map[string]string{"SANDBOXD_SOCKET": "/e.sock", "XDG_RUNTIME_DIR": "/run/user/1"})); s != "/e.sock" || err != nil {
+		t.Errorf("env: %s %v", s, err)
+	}
+	if s, err := autostartSocket("", get(map[string]string{"XDG_RUNTIME_DIR": "/run/user/1"})); s != "/run/user/1/sandboxd/sandboxd.sock" || err != nil {
+		t.Errorf("default: %s %v", s, err)
+	}
+	if _, err := autostartSocket("", get(nil)); err == nil {
+		t.Error("no XDG_RUNTIME_DIR and no socket: no error")
 	}
 }

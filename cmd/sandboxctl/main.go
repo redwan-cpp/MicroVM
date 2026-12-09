@@ -8,6 +8,7 @@
 //	sandboxctl audit verify                 check the audit log's hash chain
 //	sandboxctl ui [--record FILE]           the demo page, in a browser (internal/ui)
 //	sandboxctl ui --replay FILE | export    play back, or export, a recording
+//	sandboxctl mcp [--autostart]            an MCP server on stdio, for AI agents (internal/mcp)
 //	sandboxctl version
 //
 // `sandboxctl run` exits with the command's own exit code; with 124 if it
@@ -75,6 +76,7 @@ const usage = `usage: sandboxctl [--socket PATH] COMMAND ...
   audit verify [--state-dir D] check the audit log's hash chain (reads the file itself)
   ui [--record FILE]           the demo page in a browser, on 127.0.0.1 (ui -h for the rest)
   ui --replay FILE             play back a recording;  ui export --from FILE: one HTML file
+  mcp [--autostart]            an MCP server on stdio for an AI agent (Claude Code): docs/agents.md
   version                      print the version
 
 The socket: --socket, else $SANDBOXD_SOCKET, else $XDG_RUNTIME_DIR/sandboxd/sandboxd.sock
@@ -107,6 +109,8 @@ func cli(args []string, e env) int {
 		return auditCmd(rest, e)
 	case "ui":
 		return c.uiCmd(rest)
+	case "mcp":
+		return c.mcpCmd(rest)
 	case "version":
 		e.outln(version.String("sandboxctl"))
 		return 0
