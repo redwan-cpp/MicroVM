@@ -323,7 +323,17 @@ type RunRequest struct {
 	// 960 KiB (1 MiB minus 64 KiB, so the whole request fits in the
 	// daemon's and the agent's 1 MiB message limit). Never written to the
 	// audit log.
-	Stdin         []byte `protobuf:"bytes,6,opt,name=stdin,proto3" json:"stdin,omitempty"`
+	Stdin []byte `protobuf:"bytes,6,opt,name=stdin,proto3" json:"stdin,omitempty"`
+	// client is a label the caller gives itself, for example "cli", "ui"
+	// or "mcp:claude-code", so that people reading `sandboxctl ps` or the
+	// audit log can tell which tool started a run. It is SELF-REPORTED:
+	// any caller may say anything here, so it is never an identity and
+	// never used for a decision. Who called is the UID the daemon takes
+	// from the socket (SO_PEERCRED; RunInfo.caller_uid). At most 64 bytes
+	// of printable ASCII (0x20 to 0x7E); anything else is rejected with
+	// InvalidArgument, never cleaned up. Empty means no label. Recorded
+	// as client_claimed in the audit log and in RunInfo.
+	Client        string `protobuf:"bytes,7,opt,name=client,proto3" json:"client,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -398,6 +408,13 @@ func (x *RunRequest) GetStdin() []byte {
 		return x.Stdin
 	}
 	return nil
+}
+
+func (x *RunRequest) GetClient() string {
+	if x != nil {
+		return x.Client
+	}
+	return ""
 }
 
 // RunResponse is one event of a run.
@@ -1005,7 +1022,11 @@ type RunInfo struct {
 	// jailed_uid is the UID the run's Firecracker runs as, in jailer mode
 	// once the run has a slot (70000 + the slot); 0 in rootless mode and
 	// before that.
-	JailedUid     uint32 `protobuf:"varint,10,opt,name=jailed_uid,json=jailedUid,proto3" json:"jailed_uid,omitempty"`
+	JailedUid uint32 `protobuf:"varint,10,opt,name=jailed_uid,json=jailedUid,proto3" json:"jailed_uid,omitempty"`
+	// client_claimed is the label the caller gave itself (RunRequest.client),
+	// as it sent it, or empty. It is self-reported, not an identity: show
+	// it only as a secondary label after caller_uid, never instead of it.
+	ClientClaimed string `protobuf:"bytes,11,opt,name=client_claimed,json=clientClaimed,proto3" json:"client_claimed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1108,6 +1129,13 @@ func (x *RunInfo) GetJailedUid() uint32 {
 		return x.JailedUid
 	}
 	return 0
+}
+
+func (x *RunInfo) GetClientClaimed() string {
+	if x != nil {
+		return x.ClientClaimed
+	}
+	return ""
 }
 
 // LogsRequest names one run.
@@ -2033,7 +2061,7 @@ var File_sandbox_daemon_v1_sandbox_proto protoreflect.FileDescriptor
 
 const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
-	"\x1fsandbox/daemon/v1/sandbox.proto\x12\x11sandbox.daemon.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x90\x02\n" +
+	"\x1fsandbox/daemon/v1/sandbox.proto\x12\x11sandbox.daemon.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x02\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04argv\x18\x01 \x03(\tR\x04argv\x128\n" +
@@ -2043,7 +2071,8 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\rR\ttimeoutMs\x12(\n" +
 	"\x10max_output_bytes\x18\x05 \x01(\x04R\x0emaxOutputBytes\x12\x14\n" +
-	"\x05stdin\x18\x06 \x01(\fR\x05stdin\x1a6\n" +
+	"\x05stdin\x18\x06 \x01(\fR\x05stdin\x12\x16\n" +
+	"\x06client\x18\a \x01(\tR\x06client\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xba\x01\n" +
@@ -2093,7 +2122,7 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\vListRequest\x12\x10\n" +
 	"\x03all\x18\x01 \x01(\bR\x03all\">\n" +
 	"\fListResponse\x12.\n" +
-	"\x04runs\x18\x01 \x03(\v2\x1a.sandbox.daemon.v1.RunInfoR\x04runs\"\xa4\x03\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1a.sandbox.daemon.v1.RunInfoR\x04runs\"\xcb\x03\n" +
 	"\aRunInfo\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x121\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1b.sandbox.daemon.v1.RunStateR\x05state\x12\x1d\n" +
@@ -2109,7 +2138,8 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\x06result\x18\t \x01(\v2\x1c.sandbox.daemon.v1.RunResultR\x06result\x12\x1d\n" +
 	"\n" +
 	"jailed_uid\x18\n" +
-	" \x01(\rR\tjailedUid\"$\n" +
+	" \x01(\rR\tjailedUid\x12%\n" +
+	"\x0eclient_claimed\x18\v \x01(\tR\rclientClaimed\"$\n" +
 	"\vLogsRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\x92\x02\n" +
 	"\fLogsResponse\x12\x15\n" +
