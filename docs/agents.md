@@ -59,6 +59,20 @@ claude mcp add --scope user microvm -- "$PWD/scripts/macos/mcp.sh"
 - Its stdout is only the MCP session; its messages go to stderr. If Lima, the VM or ssh fails, it says so and exits non-zero, and `claude mcp list` shows the server as failed.
 - When `--check` finds no daemon, it prints the sandboxd processes in the VM and the end of the daemon's log there, and for the two causes seen so far it says what to do. A `sandboxd` that something else started (by hand, say) can hold the state folder and listen on another socket: `scripts/macos/vm.sh pkill -x sandboxd` stops it. Or there are no snapshots yet: `scripts/macos/vm.sh make snapshots`.
 
+## The Claude desktop app (Code tab)
+
+Anthropic's desktop documentation says the app's Code tab reads the same MCP configuration as the CLI (`~/.claude.json` and a project's `.mcp.json`), and also loads the Claude Desktop chat app's `claude_desktop_config.json`. So the `microvm` server added above should already be there: click **+** next to the prompt box and look under Connectors. **We have not tried this yet**, and some GitHub issues report servers that did not carry over, so check on your version.
+
+If it is missing, add it to the app's own configuration (the Claude Desktop app: Settings, Developer, Edit Config), with the absolute path of the script:
+
+```json
+{ "mcpServers": { "microvm": { "command": "/Users/you/MicroVM/scripts/macos/mcp.sh" } } }
+```
+
+On Linux the entry is `{ "command": "/path/to/MicroVM/bin/sandboxctl", "args": ["mcp", "--autostart"] }`. An app started from the Dock may have only the system PATH; `mcp.sh` adds Homebrew's folders itself, so it still finds `limactl`.
+
+The app has no `--disallowedTools` flag. Its permission rules come from the settings files, so to leave the agent only the sandbox, put the deny list from the next section in the `.claude/settings.json` of the folder you open in the app (not in `~/.claude/settings.json`, unless you want it everywhere).
+
 ## Making Claude Code use the sandbox only
 
 Claude Code has its own tools that run commands and change files on your machine: **Bash**, and the file tools **Edit**, **Write** and **NotebookEdit**. The MCP server cannot switch them off. They are your client's settings, and only you set them. If they stay on, the agent may run code on your machine instead of in the sandbox.
