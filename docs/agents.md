@@ -57,6 +57,7 @@ claude mcp add --scope user microvm -- "$PWD/scripts/macos/mcp.sh"
 
 - `mcp.sh` starts the VM if it is stopped. Claude Code waits 30 s for an MCP server to start (`MCP_TIMEOUT`, in milliseconds), and starting the VM can take longer: start it first (`mcp.sh --check` does), or start Claude Code with `MCP_TIMEOUT=120000 claude`.
 - Its stdout is only the MCP session; its messages go to stderr. If Lima, the VM or ssh fails, it says so and exits non-zero, and `claude mcp list` shows the server as failed.
+- When `--check` finds no daemon, it prints the sandboxd processes in the VM and the end of the daemon's log there, and for the two causes seen so far it says what to do. A `sandboxd` that something else started (by hand, say) can hold the state folder and listen on another socket: `scripts/macos/vm.sh pkill -x sandboxd` stops it. Or there are no snapshots yet: `scripts/macos/vm.sh make snapshots`.
 
 ## Making Claude Code use the sandbox only
 

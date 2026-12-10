@@ -63,15 +63,16 @@ cd "${repo}" 2>/dev/null || { echo "mcp.sh: there is no ${repo} in the VM; run s
 export PATH="${HOME}/.local/go/bin:${HOME}/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 exec bin/sandboxctl mcp --autostart --socket "${HOME}/.microvm-ui/sandboxd.sock"'
 
-# What --check shows when the daemon did not answer: the end of the log of
-# the daemon that --autostart starts (it is in the state folder in the VM,
-# not on this Mac), and what sandboxd processes run there.
+# What --check shows when the daemon did not answer: which sandboxd
+# processes run in the VM, then the end of the log of the daemon that
+# --autostart starts (it is in the state folder in the VM, not on this
+# Mac). The log comes last, so its last line is the newest event.
 # shellcheck disable=SC2016
-IN_VM_LOG='log="${MICROVM_STATE_DIR:-${HOME}/MicroVM/guest/out/state}/sandboxd-autostart.log"
-echo "the daemon log in the VM, ${log} (last 25 lines):"
-tail -n 25 "${log}" 2>&1 || true
-echo "sandboxd processes in the VM:"
-pgrep -a sandboxd 2>&1 || echo "(none)"'
+IN_VM_LOG='echo "sandboxd processes in the VM:"
+pgrep -a sandboxd 2>&1 || echo "(none)"
+log="${MICROVM_STATE_DIR:-${HOME}/MicroVM/guest/out/state}/sandboxd-autostart.log"
+echo "the daemon log in the VM, ${log} (last 25 lines, the newest last):"
+tail -n 25 "${log}" 2>&1 || true'
 
 # vm_ssh ARG...: ssh into the VM without a TTY, never asking anything.
 vm_ssh() {
@@ -204,6 +205,20 @@ if [[ -n "${mode}" ]]; then
 else
   fail "the daemon did not answer (the server's stderr, then the daemon's own log from the VM):"
   sed 's/^/    /' "${ERRLOG}" >&2
-  vm_ssh "${IN_VM_LOG}" </dev/null 2>&1 | sed 's/^/    /' >&2 || true
+  vmlog="$(vm_ssh "${IN_VM_LOG}" </dev/null 2>&1 || true)"
+  printf '%s\n' "${vmlog}" | sed 's/^/    /' >&2
+  # The daemon's newest log line says why it stopped, for the two causes
+  # seen so far.
+  lastline="${vmlog##*$'\n'}"
+  if [[ "${lastline}" == *"another sandboxd already uses the state folder"* ]]; then
+    say "  Why: a sandboxd that this script did not start holds the state folder (see the process list"
+    say "  above), and it listens on another socket than the agent and the demo page use, so neither"
+    say "  can start its own. Stop it, then run the check again:"
+    say "      scripts/macos/vm.sh pkill -x sandboxd"
+    say "  (a demo page's own daemon: scripts/macos/demo-ui.sh --stop)"
+  elif [[ "${lastline}" == *"no snapshots in"* ]]; then
+    say "  Why: the VM has no snapshots yet. Build them (a few minutes), then run the check again:"
+    say "      scripts/macos/vm.sh make snapshots"
+  fi
 fi
 finish
