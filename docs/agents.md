@@ -2,7 +2,7 @@
 
 An AI coding agent writes code and then wants to run it. With MicroVM Sandbox connected, it runs that code in a fresh Firecracker microVM instead of on your machine: one disposable VM per command, no network, nothing kept afterwards. This page shows how to connect **Claude Code** through MCP (the Model Context Protocol), on Linux and on a Mac. The design is [ADR-0009](adr/0009-agent-integration.md); the risks are threat model [T14](threat-model.md).
 
-> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) **has not yet run on the user's Mac**: it was checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
+> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) has run on the user's Mac once, and its `--check` failed there: macOS's own bash 3.2 cannot parse a `case` inside `$( ... )`, and neither a newer bash nor `bash -n` shows it. That is fixed; the re-run on the Mac, and then a real Claude Code session there, are not yet reported. Before that run it was checked by hand with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
 
 ## How it works
 

@@ -151,32 +151,44 @@ REQUESTS='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersi
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 ERRLOG="$(mktemp "${TMPDIR:-/tmp}/microvm-mcp-check.XXXXXX")"
 DONE="${ERRLOG}.done"
-trap 'rm -f "${ERRLOG}" "${DONE}"' EXIT
+REPLYFILE="${ERRLOG}.out"
+trap 'rm -f "${ERRLOG}" "${DONE}" "${REPLYFILE}"' EXIT
+# The session's output goes to a file and is read from there. macOS's
+# bash 3.2 cannot parse a `case` inside $( ... ): the pattern's closing
+# parenthesis ends the substitution, and it fails only when that line
+# runs, so `bash -n` on a newer bash never shows it. So there is no `case`
+# in a substitution here, and no pipe whose reader may stop early (with
+# pipefail, the writer's SIGPIPE would count as a failure).
+#
 # The server may need a while to start a daemon (it hashes the snapshot
-# store first), so its stdin stays open until the second answer is in,
-# at most 90 s.
-reply="$( (printf '%s\n' "${REQUESTS}"; for _ in $(seq 900); do [[ -s "${DONE}" ]] && break; sleep 0.1; done) |
-  vm_ssh "${IN_VM}" 2>"${ERRLOG}" | while IFS= read -r line; do
-    printf '%s\n' "${line}"
-    case "${line}" in *'"id":2'*) echo x >"${DONE}" ;; esac
-  done)" || true
-lines="$(printf '%s\n' "${reply}" | grep -c . || true)"
-nonjson="$(printf '%s\n' "${reply}" | grep -v '^{"jsonrpc":"2.0",' | grep -c . || true)"
-if [[ "${lines}" -eq 2 && "${nonjson}" -eq 0 ]] && printf '%s' "${reply}" | grep -q '"id":1,"result":{.*"protocolVersion":"2025-06-18"'; then
+# store first), so its stdin stays open until the second answer is in or
+# its output has ended, at most 90 s.
+{ printf '%s\n' "${REQUESTS}"; for _ in $(seq 900); do [[ -s "${DONE}" ]] && break; sleep 0.1; done; } |
+  vm_ssh "${IN_VM}" 2>"${ERRLOG}" |
+  {
+    while IFS= read -r line; do
+      printf '%s\n' "${line}"
+      if [[ "${line}" == *'"id":2'* ]]; then echo x >"${DONE}"; fi
+    done
+    echo x >"${DONE}"
+  } >"${REPLYFILE}" || true
+lines="$(grep -c . "${REPLYFILE}" || true)"
+nonjson="$(grep -v '^{"jsonrpc":"2.0",' "${REPLYFILE}" | grep -c . || true)"
+tools_line="$(grep '"id":2' "${REPLYFILE}" || true)"
+if [[ "${lines}" -eq 2 && "${nonjson}" -eq 0 ]] && grep -q '"id":1,"result":{.*"protocolVersion":"2025-06-18"' "${REPLYFILE}"; then
   pass "sandboxctl mcp answers initialize (stdout carries JSON-RPC only)"
 else
   fail "sandboxctl mcp did not answer initialize cleanly; stdout was:"
-  printf '%s\n' "${reply}" | sed 's/^/    /'
+  sed 's/^/    /' "${REPLYFILE}"
   say "  its stderr:"
   sed 's/^/    /' "${ERRLOG}" >&2
 fi
-if printf '%s' "${reply}" | grep '"id":2' | grep -q '"name":"sandbox_run"' &&
-  printf '%s' "${reply}" | grep '"id":2' | grep -q '"name":"sandbox_info"'; then
+if [[ "${tools_line}" == *'"name":"sandbox_run"'* && "${tools_line}" == *'"name":"sandbox_info"'* ]]; then
   pass "tools/list offers sandbox_run and sandbox_info"
 else
   fail "tools/list did not offer sandbox_run and sandbox_info"
 fi
-mode="$(printf '%s' "${reply}" | grep '"id":2' | grep -o 'this sandbox runs in [a-z]* mode' | head -n 1 || true)"
+mode="$(printf '%s\n' "${tools_line}" | grep -o 'this sandbox runs in [a-z]* mode' | head -n 1 || true)"
 if [[ -n "${mode}" ]]; then
   pass "the daemon answered: ${mode}"
 else

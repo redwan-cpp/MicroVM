@@ -236,4 +236,6 @@ from `spike-results/spike-<time>.txt`.
 
 ## An AI agent on the Mac
 
-Claude Code on the Mac can run the code it writes in the sandbox in the VM: `scripts/macos/mcp.sh` is its MCP server command (`--check` tests every piece first). It uses the demo page's daemon socket in the VM, so the page shows the agent's runs. Setup and the `claude mcp add` line: [agents.md](agents.md), "Connecting Claude Code on the Mac". Not yet run on a Mac: checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests.
+Claude Code on the Mac can run the code it writes in the sandbox in the VM: `scripts/macos/mcp.sh` is its MCP server command (`--check` tests every piece first). It uses the demo page's daemon socket in the VM, so the page shows the agent's runs. Setup and the `claude mcp add` line: [agents.md](agents.md), "Connecting Claude Code on the Mac". Its first run on a Mac found a bug in `--check` (macOS's `/bin/bash` 3.2 cannot parse a `case` inside `$( ... )`), which is fixed; the re-run and a real Claude Code session are not yet reported. Before that it was checked by hand with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests.
+
+The scripts under `scripts/macos` run on that bash 3.2 and the BSD tools, so they use no bash 4 features and no GNU-only options, and no `case` inside `$( ... )`. A newer bash does not show the last one, not even with `bash -n`: only a Mac, or a bash 3.2 container, does.
