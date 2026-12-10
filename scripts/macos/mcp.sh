@@ -22,6 +22,13 @@
 # features, no GNU-only options.
 set -euo pipefail
 
+# An app that starts this script (the Claude desktop app, from the Dock,
+# say) may have only the system PATH, without Homebrew's folders, where
+# limactl lives. They are added at the end, so they matter only when
+# nothing before them has the command.
+PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin"
+export PATH
+
 usage() {
   sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
 }
