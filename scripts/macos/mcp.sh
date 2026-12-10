@@ -63,6 +63,16 @@ cd "${repo}" 2>/dev/null || { echo "mcp.sh: there is no ${repo} in the VM; run s
 export PATH="${HOME}/.local/go/bin:${HOME}/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 exec bin/sandboxctl mcp --autostart --socket "${HOME}/.microvm-ui/sandboxd.sock"'
 
+# What --check shows when the daemon did not answer: the end of the log of
+# the daemon that --autostart starts (it is in the state folder in the VM,
+# not on this Mac), and what sandboxd processes run there.
+# shellcheck disable=SC2016
+IN_VM_LOG='log="${MICROVM_STATE_DIR:-${HOME}/MicroVM/guest/out/state}/sandboxd-autostart.log"
+echo "the daemon log in the VM, ${log} (last 25 lines):"
+tail -n 25 "${log}" 2>&1 || true
+echo "sandboxd processes in the VM:"
+pgrep -a sandboxd 2>&1 || echo "(none)"'
+
 # vm_ssh ARG...: ssh into the VM without a TTY, never asking anything.
 vm_ssh() {
   ssh -T -F "${SSH_CONFIG}" -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "${SSH_HOST}" "$@"
@@ -192,7 +202,8 @@ mode="$(printf '%s\n' "${tools_line}" | grep -o 'this sandbox runs in [a-z]* mod
 if [[ -n "${mode}" ]]; then
   pass "the daemon answered: ${mode}"
 else
-  fail "the daemon did not answer (its log is in the server's stderr):"
+  fail "the daemon did not answer (the server's stderr, then the daemon's own log from the VM):"
   sed 's/^/    /' "${ERRLOG}" >&2
+  vm_ssh "${IN_VM_LOG}" </dev/null 2>&1 | sed 's/^/    /' >&2 || true
 fi
 finish
