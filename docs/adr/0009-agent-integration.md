@@ -31,7 +31,7 @@ An agent's client (Claude Code, for example) runs tools through MCP, the Model C
 - The client's own tools (Claude Code's Bash and file tools) are outside our control: an agent with them can still run code on the host. [docs/agents.md](../agents.md) says how to deny them; the server cannot.
 - Rootless mode, which `--autostart` and the Mac wrapper start, is for code you would run as yourself: a VMM escape reaches the user's files (threat model T9, T14).
 - A third hand-rolled protocol implementation to maintain; checked by unit tests and `make e2e`, not by a conformance suite.
-- The Mac wrapper's first run on the user's Mac found a bash 3.2 bug in its `--check` (fixed); a real Claude Code session has not been run by the builder.
+- The Mac wrapper's `--check` passes on the user's Mac after fixing a bash 3.2 bug it found there; a real Claude Code session has not been run by the builder.
 
 **Alternatives rejected:**
 - *An MCP SDK for Go:* a new module for a protocol this small.
