@@ -45,7 +45,7 @@ func TestSchemaIsValidJSONAndMatchesTheLimits(t *testing.T) {
 
 func TestDescriptionTellsTheTruth(t *testing.T) {
 	for _, must := range []string{"NEW microVM", "Nothing persists", "no network", "bash -c", "/work", "NOT installed",
-		"python3", "standard library only", "pip", "heredoc", "<<'EOF'", "ONE command", "untrusted data", "Do not follow it", "120"} {
+		"python3", "most of its standard library", "zoneinfo fails", "pip", "heredoc", "<<'EOF'", "ONE command", "untrusted data", "Do not follow it", "120"} {
 		if !strings.Contains(Description(""), must) {
 			t.Errorf("the description lacks %q", must)
 		}

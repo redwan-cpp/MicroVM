@@ -97,6 +97,40 @@ EOF`, 30*time.Second, nil)
 		}
 	})
 
+	// multiprocessing needs POSIX shared memory (/dev/shm, a tmpfs the
+	// init script mounts); zoneinfo has no time-zone database, as the
+	// tool's description says, and datetime.timezone works.
+	t.Run("MultiprocessingAndTimeZones", func(t *testing.T) {
+		// A script file, as the tool's description shows: Python 3.14's
+		// default start method (forkserver) re-imports the main module
+		// from its file, which a script read from stdin has not.
+		r := bashRun(ctx, t, client, `cat > mp.py <<'EOF'
+import multiprocessing, datetime
+from concurrent.futures import ProcessPoolExecutor
+def sq(x): return x * x
+if __name__ == "__main__":
+    lock = multiprocessing.Lock()
+    with lock:
+        pass
+    with multiprocessing.Pool(2) as p:
+        print("pool", sum(p.map(sq, range(10))))
+    with ProcessPoolExecutor(2) as ex:
+        print("executor", sum(ex.map(sq, range(4))))
+    print("utc", datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc).isoformat())
+    try:
+        import zoneinfo
+        zoneinfo.ZoneInfo("Europe/Berlin")
+        print("zoneinfo works")
+    except Exception as e:
+        print("zoneinfo fails:", type(e).__name__)
+EOF
+python3 mp.py`, 30*time.Second, nil)
+		exitedZero(t, "multiprocessing", r)
+		if r.stdout != "pool 285\nexecutor 14\nutc 2026-01-01T00:00:00+00:00\nzoneinfo fails: ZoneInfoNotFoundError\n" {
+			t.Errorf("multiprocessing and time zones: %q\nstderr: %s", r.stdout, r.stderr)
+		}
+	})
+
 	t.Run("Environment", func(t *testing.T) {
 		r := bashRun(ctx, t, client, `env | grep '^PYTHON' | sort
 printf 'X = 41\n' > mod.py

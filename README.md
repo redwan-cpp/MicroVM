@@ -34,7 +34,7 @@ bin/sandboxd serve &                  # the daemon, rootless, on $XDG_RUNTIME_DI
 until bin/sandboxctl ps > /dev/null 2>&1; do sleep 0.1; done   # wait until it answers (it hashes the store first)
 bin/sandboxctl run -- sh -c 'echo hello from a microVM > /work/note; cat note'
 bin/sandboxctl run -v --timeout 5s -- sh -c 'uname -r; ls /work'   # -v: every state change and the timings
-bin/sandboxctl run -- python3 -c 'import sqlite3, sys; print(sys.version.split()[0], sqlite3.sqlite_version)'   # Python 3, standard library only
+bin/sandboxctl run -- python3 -c 'import sqlite3, sys; print(sys.version.split()[0], sqlite3.sqlite_version)'   # Python 3, most of the standard library, no pip
 bin/sandboxctl ps --all               # active and recent runs
 bin/sandboxctl logs <run-id>          # the output the daemon kept
 bin/sandboxctl audit verify           # check the audit log's hash chain
@@ -63,7 +63,7 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 
 ### An AI agent in the sandbox
 
-`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run`, a `bash -c` command with Python 3 and its standard library in the VM, and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
+`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run`, a `bash -c` command with Python 3 and most of its standard library in the VM, and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
 
 ## Platforms
 

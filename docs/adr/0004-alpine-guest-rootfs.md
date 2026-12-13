@@ -49,7 +49,8 @@ An agent that can only run BusyBox shell does little real work, so the guest get
 - **The build** (`guest/build-rootfs.sh`) downloads each locked file once into `guest/out/cache/apk/<arch>/`, checks its size and SHA-256 **on every build** (`sha256sum --check --strict`), and unpacks it with `tar` into the stage folder inside the existing user namespace. No chroot, no package manager, no install script, nothing from the image runs, no network after the downloads. A file the mirror no longer has (a stable branch replaces a package when it gets a fix) stops the build with the command that re-locks; the cache is kept.
 - **Build checks** that fail the build: `python3` and `bash` are ELF programs for the target architecture (read from their headers, following links inside the stage only); no package control file (`.PKGINFO`, `.SIGN.*`, install scripts, triggers) is in the image; the Python sources keep the modification time they have in the package, in the stage and in the finished ext4 image (read back with `debugfs`), and each checked module's `.pyc` matches its source (see below). The image is 112 MiB (from 64 MiB): about 72 MiB is used on x86_64, 76 MiB on aarch64, and the build fails if less than 20% of what is used is left free.
 - **Commands get two more variables** (`internal/agent`, `buildEnv`): `PYTHONUNBUFFERED=1`, so a script stopped by its timeout has already shown what it printed (`make e2e` shows the output is lost without it), and `PYTHONDONTWRITEBYTECODE=1`. A request may override them, as it may `HOME` and `LANG`; `PATH` stays fixed.
-- **The `sandbox_run` tool runs `bash -c`** instead of `sh -c` (ADR-0009, decision 2), and its description says what is installed: Python 3.14 with the standard library only, no pip, bash, the BusyBox tools.
+- **The `sandbox_run` tool runs `bash -c`** instead of `sh -c` (ADR-0009, decision 2), and its description says what is installed: Python 3.14 with most of its standard library (no time-zone database, so `zoneinfo` fails; `datetime.timezone` works), no pip, bash, the BusyBox tools.
+- **`/dev/shm`** is a 16 MiB tmpfs (`guest/init/demo-init`), as `/tmp` is: Python's `multiprocessing` (locks, pools) needs POSIX shared memory there.
 - **`ManifestFormat` goes from 3 to 4.** A new image does not make an old snapshot store stale: the store checks its own hard-linked root disk, so after `make guest` an old store would still open and keep serving the old image and agent. The format is what refuses it, with "run make snapshots".
 
 ### What `.apk` files are in Alpine 3.24 (checked 2026-12-13)
@@ -85,6 +86,6 @@ HTTPS protects the downloads too, but nothing relies on it alone. **The build it
 **Alternatives rejected:**
 - *`apk add` in a chroot or with `--root` during the build:* runs install scripts unless told not to, and needs apk on every build host (in the aarch64 Lima VM, an aarch64 static apk); unpacking with `tar` needs neither.
 - *A hand-written `APKINDEX` resolver:* easy to get subtly wrong; apk is the reference.
-- *`community` packages or pip:* not needed for the standard library; `main` has the longer support window.
+- *`community` packages or pip:* not needed for the standard library (`tzdata`, for `zoneinfo`, is left out for now); `main` has the longer support window.
 - *Dropping the `.pyc` packages:* every import would compile from source, on every run.
 
