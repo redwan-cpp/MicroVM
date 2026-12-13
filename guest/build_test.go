@@ -442,3 +442,50 @@ func TestUnpackAndMtimes(t *testing.T) {
 		t.Errorf("an image with a changed time: %v\n%s", err, stderr)
 	}
 }
+
+// TestUnpackRefusesLinksInTheWay: a package cannot write through a
+// symbolic link that is already in the stage, such as the minirootfs's
+// etc/ssl1.1/certs -> /etc/ssl/certs, which on the host leads out of the
+// stage. With or without a folder entry of its own, it is refused, and
+// nothing lands outside.
+func TestUnpackRefusesLinksInTheWay(t *testing.T) {
+	mtime := time.Date(2026, 12, 9, 12, 40, 55, 0, time.UTC)
+	for name, files := range map[string][]entry{
+		"only the file":         {{"etc/ssl1.1/certs/evil.pem", []byte("x")}},
+		"with its folder":       {{"etc/", nil}, {"etc/ssl1.1/", nil}, {"etc/ssl1.1/certs/", nil}, {"etc/ssl1.1/certs/evil.pem", []byte("x")}},
+		"through a deeper link": {{"etc/ssl1.1/certs/sub/evil.pem", []byte("x")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stage, outside := t.TempDir(), t.TempDir()
+			writeFile(t, filepath.Join(stage, "etc/ssl1.1/.keep"), nil, 0o644)
+			if err := os.Symlink(outside, filepath.Join(stage, "etc/ssl1.1/certs")); err != nil {
+				t.Fatal(err)
+			}
+			pkg := filepath.Join(t.TempDir(), "evil-1-r0.apk")
+			apk(t, pkg, mtime, []entry{{".PKGINFO", []byte("pkgname = evil\n")}}, files)
+			_, stderr, err := shell(t, "guest_unpack_apk", pkg, stage)
+			if err == nil || !strings.Contains(stderr, "etc/ssl1.1/certs, which is a symbolic link") {
+				t.Errorf("unpack: %v\n%s", err, stderr)
+			}
+			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+				t.Errorf("the package wrote outside the stage: %v", entries)
+			}
+			if fi, err := os.Lstat(filepath.Join(stage, "etc/ssl1.1/certs")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("the stage's link was replaced: %v, %v", fi, err)
+			}
+		})
+	}
+	// A package that only goes through real folders unpacks.
+	stage := t.TempDir()
+	if err := os.Symlink("/elsewhere", filepath.Join(stage, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(t.TempDir(), "good-1-r0.apk")
+	apk(t, pkg, mtime, []entry{{".PKGINFO", []byte("pkgname = good\n")}}, []entry{{"usr/", nil}, {"usr/bin/", nil}, {"usr/bin/x", []byte("x")}, {"top", []byte("y")}})
+	if _, stderr, err := shell(t, "guest_unpack_apk", pkg, stage); err != nil {
+		t.Fatalf("a clean package: %v\n%s", err, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "usr/bin/x")); err != nil {
+		t.Error(err)
+	}
+}

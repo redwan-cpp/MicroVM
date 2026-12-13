@@ -104,10 +104,36 @@ guest_lock_check() {
 # starts with "." is left out: .SIGN.*, .PKGINFO and the install scripts
 # (.pre-install, .post-install, ...), none of which may run or land in the
 # image. A package's own files never start there with a "." (they are
-# under usr/, etc/, bin/, ...). Existing links to folders stay links.
+# under usr/, etc/, bin/, ...).
+#
+# tar follows a symbolic link that is already in STAGE when a member's
+# folder goes through it, and the minirootfs has absolute ones
+# (etc/ssl1.1/certs -> /etc/ssl/certs), which on the host lead out of
+# STAGE. So first, every folder a member lands in must not be a link in
+# STAGE (guest_check_no_links_in_the_way); a package that needs one is
+# refused, not unpacked.
 guest_unpack_apk() {
-  tar -xzf "$1" -C "$2" --numeric-owner --keep-directory-symlink --warning=no-unknown-keyword \
-    --anchored --exclude='.*'
+  guest_check_no_links_in_the_way "$1" "$2" || return 1
+  tar -xzf "$1" -C "$2" --numeric-owner --warning=no-unknown-keyword --anchored --exclude='.*'
+}
+
+# guest_check_no_links_in_the_way APK STAGE fails if a folder that one of
+# APK's files would be written in (or any folder above it) is a symbolic
+# link in STAGE.
+guest_check_no_links_in_the_way() {
+  local apk="$1" stage="$2" dir prefix members
+  members="$(tar -tzf "${apk}" --warning=no-unknown-keyword --anchored --exclude='.*')" || return 1
+  while IFS= read -r dir; do
+    prefix=""
+    while IFS= read -r part; do
+      [[ -n "${part}" ]] || continue
+      prefix="${prefix}/${part}"
+      if [[ -L "${stage}${prefix}" ]]; then
+        echo "error: $(basename "${apk}") writes into ${prefix#/}, which is a symbolic link in the image ($(readlink "${stage}${prefix}")); refused" >&2
+        return 1
+      fi
+    done <<<"${dir//\//$'\n'}"
+  done < <(printf '%s\n' "${members}" | sed -e 's|/*$||' -e 's|/[^/]*$||' | sort -u)
 }
 
 # guest_stage_path STAGE PATH prints where PATH (absolute, as the guest
