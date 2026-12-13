@@ -30,7 +30,7 @@ Since week 4d the guest image has, on top of Alpine's BusyBox tools:
 - **bash 5**, which runs every `sandbox_run` command (`bash -c`), so arrays, `[[ ]]` and `$(( ))` work.
 - Every command gets `PYTHONUNBUFFERED=1` (a script stopped by its timeout has already shown what it printed) and `PYTHONDONTWRITEBYTECODE=1` (nothing is kept anyway).
 
-The packages come from Alpine v3.24, pinned with their SHA-256 in `guest/packages-<arch>.lock` and checked on every build ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile), which also says what the pins trust). In a restored small clone, `python3 -c pass` takes about 25 ms and importing the seven modules above about 80 ms; the restore itself is as fast as before (about 20 ms).
+The packages come from Alpine v3.24, pinned with their SHA-256 in `guest/packages-<arch>.lock` and checked on every build ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile), which also says what the pins trust). In a restored small clone, `python3 -c pass` takes about 25 ms and importing the seven modules above about 80 ms; the restore stays within 1 ms of PR 1 (about 20 ms; see [ADR-0004](adr/0004-alpine-guest-rootfs.md#consequences-1)).
 
 After updating a checkout to this version, rebuild the guest and the snapshots: `make guest snapshots` (on a Mac, `scripts/macos/setup.sh`, which runs them in the VM). A store built before asks for exactly that.
 

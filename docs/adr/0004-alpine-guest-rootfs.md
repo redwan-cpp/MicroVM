@@ -75,7 +75,7 @@ HTTPS protects the downloads too, but nothing relies on it alone. **The build it
 
 ### Consequences
 
-**Good:** real work in the guest (data with `csv`, `json`, `sqlite3`, `statistics`; scripts in bash), still rootless and still without running anything from the image during the build, so the aarch64 image builds on an x86_64 host (`make e2e` does it). Restores are as fast as before: the root disk is a file the clones share, not part of the memory snapshot.
+**Good:** real work in the guest (data with `csv`, `json`, `sqlite3`, `statistics`; scripts in bash), still rootless and still without running anything from the image during the build, so the aarch64 image builds on an x86_64 host (`make e2e` does it). Restores stay within 1 ms of PR 1. The overseer's A/B measurement (two snapshot builds per image, 60 interleaved restores each, small class, rootless): restore mean 19.5 ms before and 20.2 ms after, "agent ready" 5.56 against 6.29 ms, LoadSnapshot equal. That is a real but tiny +0.7 ms, which comes from the larger image, not from Python: the root disk is a file the clones share, not part of the memory snapshot.
 
 **Bad:**
 - The image is 112 MiB instead of 64 (a sparse file: about 66 MiB of it on disk), and the snapshot store about 42 MiB more per version (793 → 835 MiB for both classes: the root disk is one file hard-linked into both; the memory snapshots do not change).
