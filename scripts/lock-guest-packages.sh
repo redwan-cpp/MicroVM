@@ -128,7 +128,14 @@ lock_arch() {
   #    then ask what adding the packages would install.
   echo "==> ${arch}: reading the ${ALPINE_BRANCH}/${REPOSITORY} index"
   "${apk[@]}" update
-  mapfile -t plan < <("${apk[@]}" add --simulate --no-scripts "${PACKAGES[@]}")
+  # Into a file first: apk's exit status must count (a process
+  # substitution would drop it).
+  if ! "${apk[@]}" add --simulate --no-scripts "${PACKAGES[@]}" >"${WORK}/plan-${arch}.txt" 2>&1; then
+    cat "${WORK}/plan-${arch}.txt" >&2
+    echo "error: ${arch}: apk could not resolve ${PACKAGES[*]} from ${ALPINE_BRANCH}/${REPOSITORY} (above)" >&2
+    return 1
+  fi
+  mapfile -t plan <"${WORK}/plan-${arch}.txt"
   names=()
   for line in "${plan[@]}"; do
     if [[ "${line}" =~ ^\([[:space:]]*[0-9]+/[0-9]+\)[[:space:]]+Installing[[:space:]]+([^[:space:]]+)[[:space:]]+\(([^[:space:]]+)\)$ ]]; then
