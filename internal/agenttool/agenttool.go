@@ -102,7 +102,7 @@ The environment, exactly:
 - Every call gets a NEW microVM, destroyed afterwards. Nothing persists between calls: no files, no installed tools, no processes.
 - There is no network at all (no internet, no DNS, no package installs).
 - The command runs as: bash -c <command> (GNU bash 5). The working directory is /work, a fresh empty disk of its own. Writable: /work, and /tmp (16 MiB, in memory); the rest of the file system is read-only.
-- Installed: Python 3.14 (python3) with most of its standard library: json, csv, re, sqlite3, hashlib, zipfile, statistics, multiprocessing and so on. There is no time-zone database, so zoneinfo fails; datetime.timezone works. pip and third-party packages (numpy, pandas, requests, ...) are NOT installed, and nothing can be installed. Also bash and the BusyBox tools (awk, sed, grep, find, sort, uniq, wc, tr, cut, head, tail, tar, gzip, base64, sha256sum, seq, and so on). Compilers and package managers are NOT installed.
+- Installed: Python 3.14 (python3) with most of its standard library: json, csv, re, sqlite3, hashlib, zipfile, statistics, multiprocessing and so on. There is no time-zone database, so zoneinfo fails; datetime.timezone works. pip and third-party packages (numpy, pandas, requests, ...) are NOT installed, and nothing can be installed. Also bash and the BusyBox tools (awk, sed, grep, find, sort, uniq, wc, tr, cut, head, tail, tar, gzip, base64, sha256sum, seq, and so on). Compilers are NOT installed.
 - Limits: timeout_seconds 1 to 120 (default 30); the first 16 KiB of stdout and of stderr come back; size_class small (1 vCPU, 256 MiB, the default) or medium (2 vCPUs, 512 MiB).
 
 How to use it: put the whole job in ONE command. Write any files with a heredoc and run them in the same call, for example:

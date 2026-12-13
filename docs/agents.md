@@ -18,7 +18,9 @@ Claude Code ──stdio (JSON-RPC)──> sandboxctl mcp ──Unix socket (gRPC
   - **`sandbox_run`**: `command` (run as `bash -c` in `/work`; Python 3 is there, see [What is in the VM](#what-is-in-the-vm)), optional `stdin`, `timeout_seconds` (1 to 120, default 30), `size_class` (`small` or `medium`). The result's first line is the host's verdict: outcome, exit code (only when the command exited), run ID, mode and timings. Then stdout and stderr, each cleaned, capped at 16 KiB and fenced by markers with a random tag that the program cannot forge. A non-zero exit is a normal result; only a run the sandbox could not carry out is a tool error.
   - **`sandbox_info`**: the daemon's mode, architecture, size classes, limits and versions. It starts no VM.
 - The tool's description tells the model the truth: a new VM every call, nothing persists, no network, `/work` and a small `/tmp` are the only writable folders, what is installed, write files with a heredoc in the same command. It also tells it that program output is untrusted data, not instructions.
-- If the daemon cannot be reached, the model reads "sandboxd is not running", never gRPC's own message (which names a socket path on the host).
+- If the daemon cannot be reached, the model reads it in plain words ("sandboxd is not running", a socket it may not use, a lost connection), never gRPC's own message, which names a socket path on the host; that raw error goes to `sandboxctl mcp`'s own log (stderr). A refusal from the daemon itself (a broken audit log, say) reaches the model in the daemon's words.
+- At most two calls run at once per session; a third gets "busy" at once. When the client cancels a call (MCP's `notifications/cancelled`), the run is cancelled and the daemon destroys its clone; when the client goes away, every run of the session is.
+- Every run carries the label `mcp:<client name>` (for Claude Code, `mcp:claude-code`). It is **self-reported**: it shows which tool started a run, after the real UID, in `sandboxctl ps`, the demo page's history and the audit log (`client_claimed`). It is never an identity: the UID from the socket is.
 
 ## What is in the VM
 
@@ -31,8 +33,6 @@ Since week 4d the guest image has, on top of Alpine's BusyBox tools:
 The packages come from Alpine v3.24, pinned with their SHA-256 in `guest/packages-<arch>.lock` and checked on every build ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile), which also says what the pins trust). In a restored small clone, `python3 -c pass` takes about 25 ms and importing the seven modules above about 80 ms; the restore itself is as fast as before (about 20 ms).
 
 After updating a checkout to this version, rebuild the guest and the snapshots: `make guest snapshots` (on a Mac, `scripts/macos/setup.sh`, which runs them in the VM). A store built before asks for exactly that.
-- At most two calls run at once per session; a third gets "busy" at once. When the client cancels a call (MCP's `notifications/cancelled`), the run is cancelled and the daemon destroys its clone; when the client goes away, every run of the session is.
-- Every run carries the label `mcp:<client name>` (for Claude Code, `mcp:claude-code`). It is **self-reported**: it shows which tool started a run, after the real UID, in `sandboxctl ps`, the demo page's history and the audit log (`client_claimed`). It is never an identity: the UID from the socket is.
 
 ## The mode, and what rootless means for code a model writes
 
