@@ -203,7 +203,11 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 		// reach it; we stop it ourselves, so its runs end cleanly.
 		Setpgid: true,
 		// If this process dies without stopping it (SIGKILL), the kernel
-		// sends it SIGTERM, and it shuts down as usual.
+		// sends it SIGTERM, and it shuts down as usual. Strictly, the
+		// kernel follows the OS thread that started the child, not the
+		// process: this is safe because nothing here calls
+		// runtime.LockOSThread without its UnlockOSThread, so the Go
+		// runtime never ends that thread while the process lives.
 		Pdeathsig: syscall.SIGTERM,
 	}
 	logger.Printf("--autostart: starting %s %v in %s; its log: %s", sandboxd, args, cmd.Dir, logPath)
