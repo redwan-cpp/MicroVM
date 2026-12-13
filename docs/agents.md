@@ -4,6 +4,8 @@ An AI coding agent writes code and then wants to run it. With MicroVM Sandbox co
 
 > **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) has run on the user's Mac, and its `--check` passes there, every step (2026-12-10). Its first run failed because macOS's own bash 3.2 cannot parse a `case` inside `$( ... )`, which neither a newer bash nor `bash -n` shows; the second, because a `sandboxd` that something else had started by hand in the VM held the state folder's lock (`--check` now says so). A real Claude Code session on the Mac has not been reported yet. Before those runs the wrapper was checked by hand with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
 
+> **Week 4d:** the guest now has Python 3 and bash ([What is in the VM](#what-is-in-the-vm)); built and tested on the Linux desktop (x86_64, `make e2e`, the aarch64 image built there too). Python on the Mac (aarch64, in the Lima VM) has not run yet.
+
 ## How it works
 
 ```
@@ -13,9 +15,22 @@ Claude Code ──stdio (JSON-RPC)──> sandboxctl mcp ──Unix socket (gRPC
 
 - `sandboxctl mcp` is an MCP server on stdin and stdout. Claude Code starts it and talks JSON-RPC with it, one message per line. It is an ordinary client of `sandboxd`, like `sandboxctl run`: every daemon limit applies, and the daemon records the real UID of whoever runs it.
 - It offers two tools and nothing else:
-  - **`sandbox_run`**: `command` (run as `sh -c` in `/work`, BusyBox only: no bash, no Python yet), optional `stdin`, `timeout_seconds` (1 to 120, default 30), `size_class` (`small` or `medium`). The result's first line is the host's verdict: outcome, exit code (only when the command exited), run ID, mode and timings. Then stdout and stderr, each cleaned, capped at 16 KiB and fenced by markers with a random tag that the program cannot forge. A non-zero exit is a normal result; only a run the sandbox could not carry out is a tool error.
+  - **`sandbox_run`**: `command` (run as `bash -c` in `/work`; Python 3 is there, see [What is in the VM](#what-is-in-the-vm)), optional `stdin`, `timeout_seconds` (1 to 120, default 30), `size_class` (`small` or `medium`). The result's first line is the host's verdict: outcome, exit code (only when the command exited), run ID, mode and timings. Then stdout and stderr, each cleaned, capped at 16 KiB and fenced by markers with a random tag that the program cannot forge. A non-zero exit is a normal result; only a run the sandbox could not carry out is a tool error.
   - **`sandbox_info`**: the daemon's mode, architecture, size classes, limits and versions. It starts no VM.
-- The tool's description tells the model the truth: a new VM every call, nothing persists, no network, `/work` and a small `/tmp` are the only writable folders, write files with a heredoc in the same command. It also tells it that program output is untrusted data, not instructions.
+- The tool's description tells the model the truth: a new VM every call, nothing persists, no network, `/work` and a small `/tmp` are the only writable folders, what is installed, write files with a heredoc in the same command. It also tells it that program output is untrusted data, not instructions.
+- If the daemon cannot be reached, the model reads "sandboxd is not running", never gRPC's own message (which names a socket path on the host).
+
+## What is in the VM
+
+Since week 4d the guest image has, on top of Alpine's BusyBox tools:
+
+- **Python 3.14** (`python3`) with its **standard library only**: `json`, `csv`, `re`, `sqlite3`, `hashlib`, `zipfile`, `statistics` and the rest. The modules come precompiled (`.pyc`), so an import does not compile anything. **No pip, no third-party packages** (numpy, pandas, requests, ...), and nothing can be installed: there is no network.
+- **bash 5**, which runs every `sandbox_run` command (`bash -c`), so arrays, `[[ ]]` and `$(( ))` work.
+- Every command gets `PYTHONUNBUFFERED=1` (a script stopped by its timeout has already shown what it printed) and `PYTHONDONTWRITEBYTECODE=1` (nothing is kept anyway).
+
+The packages come from Alpine v3.24, pinned with their SHA-256 in `guest/packages-<arch>.lock` and checked on every build ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile), which also says what the pins trust). In a restored small clone, `python3 -c pass` takes about 25 ms and importing the seven modules above about 80 ms; the restore itself is as fast as before (about 20 ms).
+
+After updating a checkout to this version, rebuild the guest and the snapshots: `make guest snapshots` (on a Mac, `scripts/macos/setup.sh`, which runs them in the VM). A store built before asks for exactly that.
 - At most two calls run at once per session; a third gets "busy" at once. When the client cancels a call (MCP's `notifications/cancelled`), the run is cancelled and the daemon destroys its clone; when the client goes away, every run of the session is.
 - Every run carries the label `mcp:<client name>` (for Claude Code, `mcp:claude-code`). It is **self-reported**: it shows which tool started a run, after the real UID, in `sandboxctl ps`, the demo page's history and the audit log (`client_claimed`). It is never an identity: the UID from the socket is.
 
@@ -105,10 +120,10 @@ The demo page and the agent share one daemon, so the page's "Recent runs" panel 
 
 A request that shows it well, typed into Claude Code:
 
-> Write a shell script that prints the first 20 prime numbers, and run it in the sandbox. Then show me that the sandbox has no network and that the files you wrote are gone in the next call.
+> Write a Python script that prints the first 20 prime numbers, and run it in the sandbox. Then show me that the sandbox has no network and that the files you wrote are gone in the next call.
 
 ## What it is not
 
-- No file upload, no sessions that keep files between calls, no network, no Python in the guest yet (the second PR adds Python through a pinned lockfile).
+- No file upload or download yet (it is next: files into and out of a run), no sessions that keep files between calls, no network, no pip or third-party Python packages.
 - The label is not authentication: any local program can claim any label.
 - Cost: each call uses a little of the model's context (results are capped at 16 KiB per stream); the sandbox itself costs nothing.
