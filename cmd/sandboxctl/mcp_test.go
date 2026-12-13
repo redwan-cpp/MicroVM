@@ -25,7 +25,7 @@ func TestCapLog(t *testing.T) {
 
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	go func() { capLog(f, 100, 10*time.Millisecond, stop); close(done) }()
+	go func() { capLog(f, 100, 10*time.Millisecond, stop, nil); close(done) }()
 
 	if _, err := daemonLog.WriteString(strings.Repeat("x", 150) + "\n"); err != nil {
 		t.Fatal(err)
@@ -72,5 +72,33 @@ func TestCapLog(t *testing.T) {
 	}
 	if filepath.Base(path) != autostartLogName {
 		t.Errorf("log path %s", path)
+	}
+}
+
+// TestCapLogLeavesADeadDaemonsLog: once the daemon has exited, its log is
+// never emptied, however big: its last lines may say why it died.
+func TestCapLogLeavesADeadDaemonsLog(t *testing.T) {
+	f, path, err := openAutostartLog(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	crash := strings.Repeat("panic: something\n", 20) // 340 bytes, over the cap
+	if err := os.WriteFile(path, []byte(crash), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	daemonDone := make(chan struct{})
+	close(daemonDone)
+	done := make(chan struct{})
+	go func() { capLog(f, 100, time.Millisecond, make(chan struct{}), daemonDone); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("capLog did not end when the daemon had exited")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != crash { //nolint:gosec // G304: the test's own file
+		t.Errorf("the dead daemon's log: %q, %v", data, err)
+	}
+	if err := f.Close(); err == nil {
+		t.Error("capLog left its file open")
 	}
 }

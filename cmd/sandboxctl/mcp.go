@@ -219,10 +219,15 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 	// within its cap for as long as the session lasts, and is closed when
 	// the session (or the daemon we started) ends.
 	stopCap := make(chan struct{})
-	go capLog(logFile, maxAutostartLog, autostartLogCheck, stopCap)
+	daemonDone := make(chan struct{})
+	go capLog(logFile, maxAutostartLog, autostartLogCheck, stopCap, daemonDone)
 	stopCapping := sync.OnceFunc(func() { close(stopCap) })
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		close(daemonDone) // capLog leaves a dead daemon's last words alone
+		exited <- err
+	}()
 	stopIt := func() {
 		defer stopCapping()
 		_ = cmd.Process.Signal(syscall.SIGTERM)
@@ -307,11 +312,13 @@ func openAutostartLog(stateDir string) (*os.File, string, error) {
 }
 
 // capLog empties f, with a note, whenever it has grown past limit: it
-// looks every interval until stop is closed, then closes f. The daemon
+// looks every interval until stop or daemonDone is closed, then closes f.
+// Once the daemon has exited it never empties the log again, so what a
+// crashing daemon wrote last stays there to be read. The daemon
 // writes to its own copy of f with O_APPEND, so its next line lands at
 // the new end of the file, not past a hole. (Renaming the file would not
 // help: the daemon would keep writing to the renamed one.)
-func capLog(f *os.File, limit int64, interval time.Duration, stop <-chan struct{}) {
+func capLog(f *os.File, limit int64, interval time.Duration, stop, daemonDone <-chan struct{}) {
 	defer f.Close() //nolint:errcheck // nothing to do about it
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -319,7 +326,14 @@ func capLog(f *os.File, limit int64, interval time.Duration, stop <-chan struct{
 		select {
 		case <-stop:
 			return
+		case <-daemonDone:
+			return
 		case <-tick.C:
+		}
+		select {
+		case <-daemonDone: // it may have ended while we waited
+			return
+		default:
 		}
 		info, err := f.Stat()
 		if err != nil || info.Size() <= limit {
