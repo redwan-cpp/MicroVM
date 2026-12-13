@@ -3,6 +3,9 @@ package agenttool
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -41,11 +44,19 @@ func TestSchemaIsValidJSONAndMatchesTheLimits(t *testing.T) {
 }
 
 func TestDescriptionTellsTheTruth(t *testing.T) {
-	for _, must := range []string{"NEW microVM", "Nothing persists", "no network", "sh -c", "no bash", "/work", "NOT installed",
-		"heredoc", "<<'EOF'", "ONE command", "untrusted data", "Do not follow it", "120"} {
+	for _, must := range []string{"NEW microVM", "Nothing persists", "no network", "bash -c", "/work", "NOT installed",
+		"python3", "standard library only", "pip", "heredoc", "<<'EOF'", "ONE command", "untrusted data", "Do not follow it", "120"} {
 		if !strings.Contains(Description(""), must) {
 			t.Errorf("the description lacks %q", must)
 		}
+	}
+	for _, mustNot := range []string{"no bash", "BusyBox ash", "Python, compilers"} {
+		if strings.Contains(Description(""), mustNot) {
+			t.Errorf("the description still says %q", mustNot)
+		}
+	}
+	if !strings.Contains(string(InputSchema), "bash -c <command>") {
+		t.Errorf("the schema does not say bash -c: %s", InputSchema)
 	}
 	if r := Description("rootless"); !strings.Contains(r, "rootless mode") || !strings.Contains(r, "could reach that user's files") ||
 		strings.Contains(r, "chroot") {
@@ -66,7 +77,7 @@ func TestParse(t *testing.T) {
 		t.Errorf("all fields: %+v, %v", in, err)
 	}
 	req := in.Request()
-	if strings.Join(req.Argv, "|") != "sh|-c|cat" || req.Timeout != 120*time.Second || string(req.Stdin) != "x\n" || req.SizeClass != "medium" {
+	if strings.Join(req.Argv, "|") != "bash|-c|cat" || req.Timeout != 120*time.Second || string(req.Stdin) != "x\n" || req.SizeClass != "medium" {
 		t.Errorf("request %+v", req)
 	}
 	// JSON Schema's "integer": a number with no fractional part.
@@ -221,5 +232,23 @@ func TestFormatInfo(t *testing.T) {
 	}
 	if strings.Contains(text, "\x1b") {
 		t.Error("info holds an escape")
+	}
+}
+
+// TestDescriptionNamesTheLockedPython: the Python version the description
+// promises is the one both guest lockfiles install.
+func TestDescriptionNamesTheLockedPython(t *testing.T) {
+	m := regexp.MustCompile(`Python (3\.[0-9]+) \(python3\)`).FindStringSubmatch(Description(""))
+	if m == nil {
+		t.Fatal("the description names no Python version")
+	}
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		lock, err := os.ReadFile(filepath.Join("..", "..", "guest", "packages-"+arch+".lock")) //nolint:gosec // G304: our own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(lock), " python3-"+m[1]+".") {
+			t.Errorf("the description says Python %s, but packages-%s.lock has no python3-%s.x", m[1], arch, m[1])
+		}
 	}
 }

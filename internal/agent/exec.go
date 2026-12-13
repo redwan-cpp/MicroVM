@@ -217,9 +217,14 @@ func checkExecRequest(req *agentv1.ExecRequest, defaultDir string) (*command, er
 	}, nil
 }
 
-// buildEnv returns the command's whole environment: the fixed base
-// (PATH, HOME, LANG) plus the request's extra variables, sorted by name.
-// Nothing comes from the agent's own environment.
+// buildEnv returns the command's whole environment: the fixed base plus
+// the request's extra variables, sorted by name. Nothing comes from the
+// agent's own environment. The base is PATH, HOME and LANG, and two for
+// Python: PYTHONUNBUFFERED, so a script stopped by its timeout has already
+// written what it printed (a pipe would otherwise hold it in Python's
+// buffer, lost with the VM), and PYTHONDONTWRITEBYTECODE, because the root
+// disk is read-only and every run is a fresh VM: a .pyc written to /work
+// would be thrown away anyway.
 func buildEnv(extra map[string]string) ([]string, error) {
 	if len(extra) > MaxEnvEntries {
 		return nil, fmt.Errorf("env has %d entries; at most %d allowed", len(extra), MaxEnvEntries)
@@ -228,6 +233,9 @@ func buildEnv(extra map[string]string) ([]string, error) {
 		"PATH": FixedPath,
 		"HOME": "/root",
 		"LANG": "C.UTF-8",
+
+		"PYTHONUNBUFFERED":        "1",
+		"PYTHONDONTWRITEBYTECODE": "1",
 	}
 	for name, value := range extra {
 		switch {
