@@ -26,6 +26,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 	"github.com/redwan-cpp/MicroVM/internal/sandboxrun"
 	"github.com/redwan-cpp/MicroVM/internal/textsafe"
@@ -265,7 +268,7 @@ func Format(in Input, res *sandboxrun.Result, err error) Output {
 		if errors.As(err, &e) {
 			id = e.RunID
 		}
-		text := "sandbox_run: the sandbox could not carry out the run: " + textsafe.CleanText(err.Error(), 2<<10)
+		text := "sandbox_run: the sandbox could not carry out the run: " + DaemonError(err)
 		return Output{Text: text, IsError: true, RunID: id}
 	}
 	var b strings.Builder
@@ -279,6 +282,27 @@ func Format(in Input, res *sandboxrun.Result, err error) Output {
 	writeStream(&b, "stdout", tag, res.Stdout, res.StdoutBytes)
 	writeStream(&b, "stderr", tag, res.Stderr, res.StderrBytes)
 	return Output{Text: b.String(), IsError: res.Outcome == sandboxrun.Failed, RunID: res.RunID}
+}
+
+// DaemonError is the model's text for an error that left a call without
+// an answer, cleaned. A daemon that cannot be reached (gRPC Unavailable)
+// is said in plain words: gRPC's own message names the host's socket
+// path ("dial unix /run/user/1000/sandboxd/..."), which tells the model
+// nothing it can act on, and is not its business.
+func DaemonError(err error) string {
+	inner := err
+	var e *sandboxrun.Error
+	if errors.As(err, &e) {
+		inner = e.Err
+	}
+	if status.Code(inner) == codes.Unavailable {
+		msg := "sandboxd is not running"
+		if e != nil && e.RunID != "" {
+			msg = fmt.Sprintf("run %s: the connection to sandboxd was lost (the sandbox daemon stopped answering)", textsafe.Clean(e.RunID, 32))
+		}
+		return msg
+	}
+	return textsafe.CleanText(err.Error(), 2<<10)
 }
 
 // Header is the result's first line: the host's verdict.

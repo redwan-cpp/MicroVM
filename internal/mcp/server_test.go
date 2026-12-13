@@ -122,6 +122,12 @@ func newSessionWith(t *testing.T, withDaemon bool, fake *fakeDaemon) *session {
 		t.Cleanup(func() { _ = closeConn() })
 		runner.Client = client
 	}
+	return startSession(t, runner, fake)
+}
+
+// startSession serves runner on pipes.
+func startSession(t *testing.T, runner *sandboxrun.Runner, fake *fakeDaemon) *session {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &session{t: t, in: inW, lines: make(chan string, 100), done: make(chan error, 1), fake: fake, stderr: &bytes.Buffer{}}
@@ -511,5 +517,34 @@ func TestToolsListOneAtATime(t *testing.T) {
 	s.fake.mu.Unlock()
 	if calls != 1 {
 		t.Errorf("the daemon was asked %d times; want once", calls)
+	}
+}
+
+// TestAnUnreachableDaemonIsSaidPlainly: with no daemon behind the socket
+// (as sandboxctl mcp connects, lazily), the model reads "sandboxd is not
+// running", never gRPC's message with the host's socket path.
+func TestAnUnreachableDaemonIsSaidPlainly(t *testing.T) {
+	dir, err := os.MkdirTemp("", "mcp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "nobody-here.sock")
+	client, closeConn, err := sandboxrun.Connect(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeConn() })
+	s := startSession(t, &sandboxrun.Runner{Client: client}, &fakeDaemon{})
+	s.initialize(LatestVersion)
+	s.request(2, "tools/call", `{"name":"sandbox_run","arguments":{"command":"true"}}`)
+	c := parseCall(t, s.next())
+	if !c.IsError || !strings.Contains(c.Content[0].Text, "sandboxd is not running") || strings.Contains(c.Content[0].Text, dir) {
+		t.Errorf("sandbox_run: %+v", c)
+	}
+	s.request(3, "tools/call", `{"name":"sandbox_info","arguments":{}}`)
+	c = parseCall(t, s.next())
+	if !c.IsError || !strings.Contains(c.Content[0].Text, "sandboxd is not running") || strings.Contains(c.Content[0].Text, dir) {
+		t.Errorf("sandbox_info: %+v", c)
 	}
 }

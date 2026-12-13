@@ -165,10 +165,26 @@ func TestFormatOutcomes(t *testing.T) {
 		}
 	}
 	// No result at all: an error, with the run ID if there was one.
-	out := Format(in, nil, &sandboxrun.Error{RunID: "r-00000000000000bb", Err: status.Error(codes.Unavailable, "connection refused")})
+	out := Format(in, nil, &sandboxrun.Error{RunID: "r-00000000000000bb", Err: status.Error(codes.Internal, "boom")})
 	if !out.IsError || out.RunID != "r-00000000000000bb" || !strings.Contains(out.Text, "could not carry out") ||
-		!strings.Contains(out.Text, "connection refused") {
+		!strings.Contains(out.Text, "boom") {
 		t.Errorf("error result %+v", out)
+	}
+	// An unreachable daemon: said plainly, without gRPC's message and
+	// the host's socket path in it.
+	dial := `connection error: desc = "transport: Error while dialing: dial unix /run/user/1000/sandboxd/sandboxd.sock: connect: no such file or directory"`
+	out = Format(in, nil, &sandboxrun.Error{Err: status.Error(codes.Unavailable, dial)})
+	if !out.IsError || !strings.Contains(out.Text, "could not carry out the run: sandboxd is not running") ||
+		strings.Contains(out.Text, "/run/user") || strings.Contains(out.Text, "dial") {
+		t.Errorf("an unreachable daemon: %+v", out)
+	}
+	out = Format(in, nil, &sandboxrun.Error{RunID: "r-00000000000000bb", Err: status.Error(codes.Unavailable, dial)})
+	if !out.IsError || out.RunID != "r-00000000000000bb" || !strings.Contains(out.Text, "run r-00000000000000bb: the connection to sandboxd was lost") ||
+		strings.Contains(out.Text, "/run/user") {
+		t.Errorf("a daemon lost during a run: %+v", out)
+	}
+	if got := DaemonError(status.Error(codes.Unavailable, dial)); strings.Contains(got, "/run/user") || !strings.Contains(got, "sandboxd is not running") {
+		t.Errorf("DaemonError of a bare status: %q", got)
 	}
 	out = InputError(errors.New("command is required"))
 	if !out.IsError || !strings.Contains(out.Text, "nothing was run") {

@@ -532,7 +532,7 @@ func (s *Server) info(ctx context.Context, args json.RawMessage) callResult {
 	}
 	info, err := s.Runner.Info(ctx)
 	if err != nil {
-		return textResult("sandbox_info: the sandbox daemon did not answer: "+clip(err.Error()), true)
+		return textResult("sandbox_info: the sandbox daemon did not answer: "+agenttool.DaemonError(err), true)
 	}
 	return textResult(agenttool.FormatInfo(info), false)
 }
