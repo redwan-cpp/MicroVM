@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,7 +117,7 @@ func TestReadManifestIsStrict(t *testing.T) {
 		"unknown field": `{"format": 1, "class": "small", "surprise": true}`,
 		"older format":  `{"format": 1, "class": "small"}`,
 		"format 2":      `{"format": 2, "class": "small", "scratch_sha256": "00"}`,
-		"newer format":  `{"format": 4, "class": "small"}`,
+		"newer format":  fmt.Sprintf(`{"format": %d, "class": "small"}`, ManifestFormat+1),
 		"not json":      `hello`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -128,6 +129,25 @@ func TestReadManifestIsStrict(t *testing.T) {
 				t.Errorf("readManifest(%s) succeeded, want an error", body)
 			}
 		})
+	}
+}
+
+// TestFormat3StoreIsRefused: a store built before the guest had Python
+// (format 3, every field of today's layout) is refused with the hint to
+// rebuild it, not opened with its old image and agent.
+func TestFormat3StoreIsRefused(t *testing.T) {
+	if ManifestFormat < 4 {
+		t.Fatalf("ManifestFormat is %d; the image with Python needs at least 4", ManifestFormat)
+	}
+	dir := t.TempDir()
+	m := &Manifest{Format: 3, Arch: ArchX86_64, Class: "small", VCPUs: 1, MemoryMiB: 256, ScratchMiB: 64,
+		FirecrackerVersion: "v1.17.0", KernelVersion: "6.1.155", ColdBootUS: 81234, CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	if err := writeManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readManifest(dir)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("has format 3, this build reads %d: run make snapshots", ManifestFormat)) {
+		t.Errorf("a format 3 manifest: %v; want the run make snapshots error", err)
 	}
 }
 
