@@ -10,8 +10,8 @@
 #   - the CPU architecture (x86_64 or aarch64);
 #   - Go: at least the version go.mod asks for;
 #   - the tools the build uses: git, make, curl, tar, unshare with
-#     --map-auto, newuidmap and newgidmap (package uidmap), mkfs.ext4 and
-#     dumpe2fs (package e2fsprogs);
+#     --map-auto, newuidmap and newgidmap (package uidmap), mkfs.ext4,
+#     dumpe2fs and debugfs (package e2fsprogs);
 #   - subordinate user and group IDs (/etc/subuid, /etc/subgid) for you,
 #     which the rootless build of the guest disk needs;
 #   - KVM: scripts/linux/check-kvm.sh (/dev/kvm, page size).
@@ -20,7 +20,7 @@
 # what); 3 only that /dev/kvm needs a new login (see check-kvm.sh). On a
 # Mac, scripts/macos/setup.sh runs this inside the Linux VM.
 set -euo pipefail
-export PATH="${PATH}:/usr/sbin:/sbin" # mkfs.ext4 and dumpe2fs live in sbin
+export PATH="${PATH}:/usr/sbin:/sbin" # mkfs.ext4, dumpe2fs and debugfs live in sbin
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../lib/arch.sh
@@ -85,6 +85,7 @@ tool newuidmap uidmap
 tool newgidmap uidmap
 tool mkfs.ext4 e2fsprogs
 tool dumpe2fs e2fsprogs
+tool debugfs e2fsprogs
 if command -v unshare >/dev/null 2>&1; then
   # --map-auto (util-linux 2.38 or newer) maps the subordinate IDs.
   if unshare --help 2>&1 | grep -q -- '--map-auto'; then
