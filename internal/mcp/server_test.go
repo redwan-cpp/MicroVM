@@ -35,6 +35,7 @@ type fakeDaemon struct {
 	labels    []string
 	cancelled int
 	running   int
+	infoCalls int
 }
 
 func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxService_RunServer) error {
@@ -64,6 +65,9 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 }
 
 func (f *fakeDaemon) Info(ctx context.Context, _ *daemonv1.InfoRequest) (*daemonv1.InfoResponse, error) {
+	f.mu.Lock()
+	f.infoCalls++
+	f.mu.Unlock()
 	if f.hangInfo {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -460,5 +464,52 @@ func TestAHangingDaemonDoesNotHoldUpTheReadLoop(t *testing.T) {
 	if string(r.ID) != "2" || r.Error != nil || !strings.Contains(string(r.Result), "sandbox_run") ||
 		strings.Contains(string(r.Result), "rootless mode") {
 		t.Errorf("tools/list with a hanging daemon: %+v", r)
+	}
+}
+
+// TestToolsListOneAtATime: while a hanging daemon holds up one tools/list,
+// more of them wait for its answer instead of each asking the daemon in a
+// goroutine of its own; past maxListWaiting they are refused at once.
+func TestToolsListOneAtATime(t *testing.T) {
+	s := newSessionWith(t, true, &fakeDaemon{hangInfo: true})
+	s.initialize(LatestVersion)
+	for id := 10; id < 10+maxListWaiting+3; id++ {
+		s.request(id, "tools/list", "")
+	}
+	s.request(99, "ping", "")
+	// The three over the limit are refused, and ping answers, at once.
+	busy := map[string]bool{}
+	for range 4 {
+		r := s.next()
+		switch {
+		case string(r.ID) == "99":
+		case r.Error != nil && r.Error.Code == codeBusy:
+			busy[string(r.ID)] = true
+		default:
+			t.Fatalf("before the daemon gave up: %+v", r)
+		}
+	}
+	if len(busy) != 3 || !busy[fmt.Sprint(10+maxListWaiting)] || !busy[fmt.Sprint(12+maxListWaiting)] {
+		t.Errorf("refused: %v; want the last three", busy)
+	}
+	// Then every waiting one gets the answer, under its own ID.
+	got := map[string]bool{}
+	for range maxListWaiting {
+		r := s.next()
+		if r.Error != nil || !strings.Contains(string(r.Result), "sandbox_run") {
+			t.Errorf("tools/list %s: %+v", r.ID, r)
+		}
+		got[string(r.ID)] = true
+	}
+	for id := 10; id < 10+maxListWaiting; id++ {
+		if !got[fmt.Sprint(id)] {
+			t.Errorf("tools/list %d got no answer", id)
+		}
+	}
+	s.fake.mu.Lock()
+	calls := s.fake.infoCalls
+	s.fake.mu.Unlock()
+	if calls != 1 {
+		t.Errorf("the daemon was asked %d times; want once", calls)
 	}
 }
