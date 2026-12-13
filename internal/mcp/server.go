@@ -496,7 +496,12 @@ func (s *Server) call(ctx context.Context, m message) {
 			runner.Label = label
 			out := agenttool.Run(callCtx, &runner, p.Arguments)
 			res = textResult(out.Text, out.IsError)
-			s.Log.Printf("mcp: sandbox_run: run %s, isError %v", out.RunID, out.IsError)
+			if out.Err != nil {
+				// The raw error, host paths and all: for this log only.
+				s.Log.Printf("mcp: sandbox_run: run %s, isError %v: %v", out.RunID, out.IsError, out.Err)
+			} else {
+				s.Log.Printf("mcp: sandbox_run: run %s, isError %v", out.RunID, out.IsError)
+			}
 		case agenttool.InfoName:
 			res = s.info(callCtx, p.Arguments)
 		}
@@ -532,6 +537,7 @@ func (s *Server) info(ctx context.Context, args json.RawMessage) callResult {
 	}
 	info, err := s.Runner.Info(ctx)
 	if err != nil {
+		s.Log.Printf("mcp: sandbox_info: %v", err) // the raw error, for this log only
 		return textResult("sandbox_info: the sandbox daemon did not answer: "+agenttool.DaemonError(err), true)
 	}
 	return textResult(agenttool.FormatInfo(info), false)

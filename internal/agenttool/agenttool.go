@@ -233,6 +233,10 @@ type Output struct {
 	IsError bool
 	// RunID names the run, if there was one.
 	RunID string
+	// Err is the raw error that left the call without a result, for the
+	// front end's own log only: it may name host paths. Never shown to
+	// the model.
+	Err error
 }
 
 // Run parses raw, runs it with r and formats the result.
@@ -269,7 +273,7 @@ func Format(in Input, res *sandboxrun.Result, err error) Output {
 			id = e.RunID
 		}
 		text := "sandbox_run: the sandbox could not carry out the run: " + DaemonError(err)
-		return Output{Text: text, IsError: true, RunID: id}
+		return Output{Text: text, IsError: true, RunID: id, Err: err}
 	}
 	var b strings.Builder
 	b.WriteString(Header(in, res))
@@ -285,22 +289,41 @@ func Format(in Input, res *sandboxrun.Result, err error) Output {
 }
 
 // DaemonError is the model's text for an error that left a call without
-// an answer, cleaned. A daemon that cannot be reached (gRPC Unavailable)
-// is said in plain words: gRPC's own message names the host's socket
-// path ("dial unix /run/user/1000/sandboxd/..."), which tells the model
-// nothing it can act on, and is not its business.
+// an answer, cleaned. Only errors of the client's own transport (gRPC's
+// messages "connection error: ..." and "error reading from server: ...")
+// are put in plain words, because they name the host's socket path
+// ("dial unix /run/user/1000/sandboxd/..."), which tells the model nothing
+// it can act on: a missing socket or a refused connection is "sandboxd
+// is not running", permission denied is a socket this user may not use,
+// a stream that broke is a lost connection, anything else a daemon that
+// could not be reached. Everything else, the daemon's own Unavailable
+// refusals included (a broken audit log, every slot retired), passes
+// through cleaned, so the model sees the daemon's reason. The raw error
+// belongs in the front end's own log (Output.Err).
 func DaemonError(err error) string {
 	inner := err
 	var e *sandboxrun.Error
 	if errors.As(err, &e) {
 		inner = e.Err
 	}
-	if status.Code(inner) == codes.Unavailable {
-		msg := "sandboxd is not running"
+	if st, ok := status.FromError(inner); ok && st.Code() == codes.Unavailable {
+		msg := st.Message()
+		run := ""
 		if e != nil && e.RunID != "" {
-			msg = fmt.Sprintf("run %s: the connection to sandboxd was lost (the sandbox daemon stopped answering)", textsafe.Clean(e.RunID, 32))
+			run = "run " + textsafe.Clean(e.RunID, 32) + ": "
 		}
-		return msg
+		switch {
+		case strings.HasPrefix(msg, "error reading from server"):
+			return run + "the connection to sandboxd was lost (the sandbox daemon stopped answering)"
+		case !strings.HasPrefix(msg, "connection error:"):
+			// The daemon's own refusal: its words.
+		case strings.Contains(msg, "no such file or directory") || strings.Contains(msg, "connection refused"):
+			return run + "sandboxd is not running"
+		case strings.Contains(msg, "permission denied"):
+			return run + "this user may not use the sandbox daemon's socket (permission denied)"
+		default:
+			return run + "the sandbox daemon could not be reached"
+		}
 	}
 	return textsafe.CleanText(err.Error(), 2<<10)
 }

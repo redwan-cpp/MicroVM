@@ -170,20 +170,37 @@ func TestFormatOutcomes(t *testing.T) {
 		!strings.Contains(out.Text, "boom") {
 		t.Errorf("error result %+v", out)
 	}
-	// An unreachable daemon: said plainly, without gRPC's message and
-	// the host's socket path in it.
-	dial := `connection error: desc = "transport: Error while dialing: dial unix /run/user/1000/sandboxd/sandboxd.sock: connect: no such file or directory"`
-	out = Format(in, nil, &sandboxrun.Error{Err: status.Error(codes.Unavailable, dial)})
-	if !out.IsError || !strings.Contains(out.Text, "could not carry out the run: sandboxd is not running") ||
-		strings.Contains(out.Text, "/run/user") || strings.Contains(out.Text, "dial") {
-		t.Errorf("an unreachable daemon: %+v", out)
+	// Transport errors are said plainly, without gRPC's message and the
+	// host's socket path; the raw error stays in Output.Err for the log.
+	dial := func(cause string) string {
+		return `connection error: desc = "transport: Error while dialing: dial unix /run/user/1000/sandboxd/sandboxd.sock: ` + cause + `"`
 	}
-	out = Format(in, nil, &sandboxrun.Error{RunID: "r-00000000000000bb", Err: status.Error(codes.Unavailable, dial)})
-	if !out.IsError || out.RunID != "r-00000000000000bb" || !strings.Contains(out.Text, "run r-00000000000000bb: the connection to sandboxd was lost") ||
-		strings.Contains(out.Text, "/run/user") {
-		t.Errorf("a daemon lost during a run: %+v", out)
+	for _, tc := range []struct{ name, msg, runID, want string }{
+		{"no socket", dial("connect: no such file or directory"), "", "could not carry out the run: sandboxd is not running"},
+		{"refused", dial("connect: connection refused"), "", "could not carry out the run: sandboxd is not running"},
+		{"permission denied", dial("connect: permission denied"), "", "may not use the sandbox daemon's socket (permission denied)"},
+		{"another transport error", dial("i/o timeout"), "", "the sandbox daemon could not be reached"},
+		{"lost mid-run", "error reading from server: EOF", "r-00000000000000bb", "run r-00000000000000bb: the connection to sandboxd was lost"},
+	} {
+		raw := &sandboxrun.Error{RunID: tc.runID, Err: status.Error(codes.Unavailable, tc.msg)}
+		out := Format(in, nil, raw)
+		if !out.IsError || !strings.Contains(out.Text, tc.want) || strings.Contains(out.Text, "/run/user") ||
+			strings.Contains(out.Text, "dial") || !errors.Is(out.Err, raw) {
+			t.Errorf("%s: %+v", tc.name, out)
+		}
 	}
-	if got := DaemonError(status.Error(codes.Unavailable, dial)); strings.Contains(got, "/run/user") || !strings.Contains(got, "sandboxd is not running") {
+	// The daemon's own Unavailable refusals keep their words (cleaned).
+	for msg, want := range map[string]string{
+		"the audit log could not be written, so no runs are accepted until the daemon restarts: write audit.jsonl: no space left on device": "the audit log could not be written",
+		"every slot is retired after failed cleanups; check the daemon's log and restart it":                                                "every slot is retired",
+		"sandboxd is shutting down\x1b[31m": "sandboxd is shutting down",
+	} {
+		out := Format(in, nil, &sandboxrun.Error{Err: status.Error(codes.Unavailable, msg)})
+		if !out.IsError || !strings.Contains(out.Text, want) || strings.Contains(out.Text, "\x1b") || strings.Contains(out.Text, "not running") {
+			t.Errorf("the daemon's refusal %q: %q", msg, out.Text)
+		}
+	}
+	if got := DaemonError(status.Error(codes.Unavailable, dial("connect: no such file or directory"))); strings.Contains(got, "/run/user") || got != "sandboxd is not running" {
 		t.Errorf("DaemonError of a bare status: %q", got)
 	}
 	out = InputError(errors.New("command is required"))

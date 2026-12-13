@@ -547,4 +547,9 @@ func TestAnUnreachableDaemonIsSaidPlainly(t *testing.T) {
 	if !c.IsError || !strings.Contains(c.Content[0].Text, "sandboxd is not running") || strings.Contains(c.Content[0].Text, dir) {
 		t.Errorf("sandbox_info: %+v", c)
 	}
+	// The raw errors, socket path included, are in the server's own log
+	// (written before each response, so they are there by now).
+	if log := s.stderr.String(); strings.Count(log, sock) < 2 {
+		t.Errorf("the server's log lacks the raw errors with the socket path:\n%s", log)
+	}
 }
