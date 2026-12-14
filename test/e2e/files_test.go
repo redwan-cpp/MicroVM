@@ -190,7 +190,13 @@ libc = ctypes.CDLL(None, use_errno=True)
 fd = libc.inotify_init()
 if fd < 0 or libc.inotify_add_watch(fd, b"/work/t1", 0x20) < 0:  # IN_OPEN
     raise SystemExit("inotify: %d" % ctypes.get_errno())
-agent = [int(p) for p in os.listdir("/proc") if p.isdigit() and open("/proc/%s/comm" % p).read().strip() == "sandbox-agent"][0]
+def is_agent(p):
+    try:
+        with open("/proc/%s/comm" % p) as f:
+            return f.read().strip() == "sandbox-agent"
+    except OSError:  # the process ended between listdir and open
+        return False
+agent = [int(p) for p in os.listdir("/proc") if p.isdigit() and is_agent(p)][0]
 open("/work/ready", "w").close()
 os.read(fd, 4096)
 os.kill(agent, signal.SIGKILL)
