@@ -1,7 +1,7 @@
 // Package agent is the service inside every microVM: the code behind the
 // sandbox-agent program (cmd/sandbox-agent). It implements the AgentService
 // gRPC API from proto/sandbox/agent/v1/agent.proto: Health, Exec, SyncTime,
-// Reseed and MountScratch.
+// Reseed, MountScratch, PutFiles and GetFiles.
 //
 // The agent runs as root inside the guest, next to the untrusted code it
 // starts. It does its best to keep that code inside the limits (timeout,
@@ -53,6 +53,8 @@ type Server struct {
 
 	mu          sync.Mutex
 	scratchSize uint64 // the mounted scratch disk's size, 0 before MountScratch
+	filesPut    bool   // PutFiles was called (it is accepted once)
+	execStarted bool   // Exec was called (PutFiles is refused from then on)
 }
 
 // NewServer returns a Server that uses cfg.

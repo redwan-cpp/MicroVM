@@ -13,7 +13,10 @@
 //   - checks the order of events (exactly one exit event, last),
 //   - decides "timed out" and "output truncated" from its own clock and
 //     its own byte count. What the agent says about those is kept in the
-//     AgentReported fields, for logs only.
+//     AgentReported fields, for logs only,
+//   - for files (PutFiles, GetFiles, files.go), checks every name and cap
+//     before sending, and accepts back only the paths it asked for, in
+//     order, never more bytes than its own caps allow.
 //
 // See docs/threat-model.md (T7, trust boundary 3).
 package agentclient

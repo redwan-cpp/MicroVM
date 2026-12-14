@@ -71,6 +71,9 @@ func (s *Server) Exec(req *agentv1.ExecRequest, stream agentv1.AgentService_Exec
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	s.execStarted = true // no PutFiles after this
+	s.mu.Unlock()
 
 	// ctx ends when the timeout runs out (cause errTimeout) or when the
 	// stream's context ends: the host cancelled the call, its deadline

@@ -35,6 +35,68 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// FileStatus is what the agent found at a path.
+type FileStatus int32
+
+const (
+	// FILE_STATUS_UNSPECIFIED is never sent.
+	FileStatus_FILE_STATUS_UNSPECIFIED FileStatus = 0
+	// FILE_STATUS_OK: a regular file; its bytes follow.
+	FileStatus_FILE_STATUS_OK FileStatus = 1
+	// FILE_STATUS_MISSING: nothing is there.
+	FileStatus_FILE_STATUS_MISSING FileStatus = 2
+	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, a
+	// device or a socket: not read.
+	FileStatus_FILE_STATUS_NOT_REGULAR FileStatus = 3
+	// FILE_STATUS_ERROR: it could not be read; error says why.
+	FileStatus_FILE_STATUS_ERROR FileStatus = 4
+)
+
+// Enum value maps for FileStatus.
+var (
+	FileStatus_name = map[int32]string{
+		0: "FILE_STATUS_UNSPECIFIED",
+		1: "FILE_STATUS_OK",
+		2: "FILE_STATUS_MISSING",
+		3: "FILE_STATUS_NOT_REGULAR",
+		4: "FILE_STATUS_ERROR",
+	}
+	FileStatus_value = map[string]int32{
+		"FILE_STATUS_UNSPECIFIED": 0,
+		"FILE_STATUS_OK":          1,
+		"FILE_STATUS_MISSING":     2,
+		"FILE_STATUS_NOT_REGULAR": 3,
+		"FILE_STATUS_ERROR":       4,
+	}
+)
+
+func (x FileStatus) Enum() *FileStatus {
+	p := new(FileStatus)
+	*p = x
+	return p
+}
+
+func (x FileStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FileStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_sandbox_agent_v1_agent_proto_enumTypes[0].Descriptor()
+}
+
+func (FileStatus) Type() protoreflect.EnumType {
+	return &file_sandbox_agent_v1_agent_proto_enumTypes[0]
+}
+
+func (x FileStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FileStatus.Descriptor instead.
+func (FileStatus) EnumDescriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+}
+
 // HealthRequest has no fields.
 type HealthRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -673,6 +735,385 @@ func (*MountScratchResponse) Descriptor() ([]byte, []int) {
 	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
+// InputFile is one file for PutFiles.
+//
+// A path is relative to /work and "/"-separated: each component is made
+// of [A-Za-z0-9._-], at most 64 bytes, and is not "." or ".."; the whole
+// path is at most 200 bytes and 6 components. No two paths of one request
+// may be equal, and none may be a folder of another ("a" and "a/b").
+type InputFile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// path names the file, for example "data/input.csv".
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// content is the file's bytes (at most 128 KiB).
+	Content []byte `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	// executable makes the file mode 0755 instead of 0644.
+	Executable    bool `protobuf:"varint,3,opt,name=executable,proto3" json:"executable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InputFile) Reset() {
+	*x = InputFile{}
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InputFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InputFile) ProtoMessage() {}
+
+func (x *InputFile) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InputFile.ProtoReflect.Descriptor instead.
+func (*InputFile) Descriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *InputFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *InputFile) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *InputFile) GetExecutable() bool {
+	if x != nil {
+		return x.Executable
+	}
+	return false
+}
+
+// PutFilesRequest carries every input file of a run.
+type PutFilesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// files are the files, at most 16.
+	Files         []*InputFile `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutFilesRequest) Reset() {
+	*x = PutFilesRequest{}
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutFilesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutFilesRequest) ProtoMessage() {}
+
+func (x *PutFilesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutFilesRequest.ProtoReflect.Descriptor instead.
+func (*PutFilesRequest) Descriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *PutFilesRequest) GetFiles() []*InputFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// PutFilesResponse has no fields.
+type PutFilesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutFilesResponse) Reset() {
+	*x = PutFilesResponse{}
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutFilesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutFilesResponse) ProtoMessage() {}
+
+func (x *PutFilesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutFilesResponse.ProtoReflect.Descriptor instead.
+func (*PutFilesResponse) Descriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+// GetFilesRequest names the files to read back.
+type GetFilesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// paths follow InputFile.path's rules; at most 16.
+	Paths []string `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`
+	// max_file_bytes is the most of one file to send. 0 means the default
+	// of 1 MiB, which is also the maximum.
+	MaxFileBytes uint64 `protobuf:"varint,2,opt,name=max_file_bytes,json=maxFileBytes,proto3" json:"max_file_bytes,omitempty"`
+	// max_total_bytes is the most of all files together. 0 means the
+	// default of 4 MiB, which is also the maximum.
+	MaxTotalBytes uint64 `protobuf:"varint,3,opt,name=max_total_bytes,json=maxTotalBytes,proto3" json:"max_total_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetFilesRequest) Reset() {
+	*x = GetFilesRequest{}
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetFilesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetFilesRequest) ProtoMessage() {}
+
+func (x *GetFilesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetFilesRequest.ProtoReflect.Descriptor instead.
+func (*GetFilesRequest) Descriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *GetFilesRequest) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *GetFilesRequest) GetMaxFileBytes() uint64 {
+	if x != nil {
+		return x.MaxFileBytes
+	}
+	return 0
+}
+
+func (x *GetFilesRequest) GetMaxTotalBytes() uint64 {
+	if x != nil {
+		return x.MaxTotalBytes
+	}
+	return 0
+}
+
+// GetFilesResponse is one event of GetFiles.
+type GetFilesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// event is exactly one of the following.
+	//
+	// Types that are valid to be assigned to Event:
+	//
+	//	*GetFilesResponse_Header
+	//	*GetFilesResponse_Data
+	Event         isGetFilesResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetFilesResponse) Reset() {
+	*x = GetFilesResponse{}
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetFilesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetFilesResponse) ProtoMessage() {}
+
+func (x *GetFilesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetFilesResponse.ProtoReflect.Descriptor instead.
+func (*GetFilesResponse) Descriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetFilesResponse) GetEvent() isGetFilesResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *GetFilesResponse) GetHeader() *FileHeader {
+	if x != nil {
+		if x, ok := x.Event.(*GetFilesResponse_Header); ok {
+			return x.Header
+		}
+	}
+	return nil
+}
+
+func (x *GetFilesResponse) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Event.(*GetFilesResponse_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+type isGetFilesResponse_Event interface {
+	isGetFilesResponse_Event()
+}
+
+type GetFilesResponse_Header struct {
+	// header starts the next path, in the order of the request.
+	Header *FileHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
+}
+
+type GetFilesResponse_Data struct {
+	// data is the next chunk of the current file (at most 32 KiB).
+	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
+}
+
+func (*GetFilesResponse_Header) isGetFilesResponse_Event() {}
+
+func (*GetFilesResponse_Data) isGetFilesResponse_Event() {}
+
+// FileHeader describes one requested path.
+type FileHeader struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// path is the requested path, exactly as asked.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// status is what the agent found.
+	Status FileStatus `protobuf:"varint,2,opt,name=status,proto3,enum=sandbox.agent.v1.FileStatus" json:"status,omitempty"`
+	// size is the file's size in bytes when the agent opened it. With
+	// FILE_STATUS_OK, min(size, what the caps leave) bytes follow.
+	Size uint64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	// error says why, for FILE_STATUS_ERROR.
+	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileHeader) Reset() {
+	*x = FileHeader{}
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileHeader) ProtoMessage() {}
+
+func (x *FileHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_agent_v1_agent_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileHeader.ProtoReflect.Descriptor instead.
+func (*FileHeader) Descriptor() ([]byte, []int) {
+	return file_sandbox_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *FileHeader) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileHeader) GetStatus() FileStatus {
+	if x != nil {
+		return x.Status
+	}
+	return FileStatus_FILE_STATUS_UNSPECIFIED
+}
+
+func (x *FileHeader) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *FileHeader) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 var File_sandbox_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_sandbox_agent_v1_agent_proto_rawDesc = "" +
@@ -717,13 +1158,45 @@ const file_sandbox_agent_v1_agent_proto_rawDesc = "" +
 	"\x13MountScratchRequest\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x01 \x01(\x04R\tsizeBytes\"\x16\n" +
-	"\x14MountScratchResponse2\xa3\x03\n" +
+	"\x14MountScratchResponse\"Y\n" +
+	"\tInputFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\fR\acontent\x12\x1e\n" +
+	"\n" +
+	"executable\x18\x03 \x01(\bR\n" +
+	"executable\"D\n" +
+	"\x0fPutFilesRequest\x121\n" +
+	"\x05files\x18\x01 \x03(\v2\x1b.sandbox.agent.v1.InputFileR\x05files\"\x12\n" +
+	"\x10PutFilesResponse\"u\n" +
+	"\x0fGetFilesRequest\x12\x14\n" +
+	"\x05paths\x18\x01 \x03(\tR\x05paths\x12$\n" +
+	"\x0emax_file_bytes\x18\x02 \x01(\x04R\fmaxFileBytes\x12&\n" +
+	"\x0fmax_total_bytes\x18\x03 \x01(\x04R\rmaxTotalBytes\"i\n" +
+	"\x10GetFilesResponse\x126\n" +
+	"\x06header\x18\x01 \x01(\v2\x1c.sandbox.agent.v1.FileHeaderH\x00R\x06header\x12\x14\n" +
+	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\a\n" +
+	"\x05event\"\x80\x01\n" +
+	"\n" +
+	"FileHeader\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x124\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1c.sandbox.agent.v1.FileStatusR\x06status\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x04R\x04size\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error*\x8a\x01\n" +
+	"\n" +
+	"FileStatus\x12\x1b\n" +
+	"\x17FILE_STATUS_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eFILE_STATUS_OK\x10\x01\x12\x17\n" +
+	"\x13FILE_STATUS_MISSING\x10\x02\x12\x1b\n" +
+	"\x17FILE_STATUS_NOT_REGULAR\x10\x03\x12\x15\n" +
+	"\x11FILE_STATUS_ERROR\x10\x042\xcb\x04\n" +
 	"\fAgentService\x12K\n" +
 	"\x06Health\x12\x1f.sandbox.agent.v1.HealthRequest\x1a .sandbox.agent.v1.HealthResponse\x12G\n" +
 	"\x04Exec\x12\x1d.sandbox.agent.v1.ExecRequest\x1a\x1e.sandbox.agent.v1.ExecResponse0\x01\x12Q\n" +
 	"\bSyncTime\x12!.sandbox.agent.v1.SyncTimeRequest\x1a\".sandbox.agent.v1.SyncTimeResponse\x12K\n" +
 	"\x06Reseed\x12\x1f.sandbox.agent.v1.ReseedRequest\x1a .sandbox.agent.v1.ReseedResponse\x12]\n" +
-	"\fMountScratch\x12%.sandbox.agent.v1.MountScratchRequest\x1a&.sandbox.agent.v1.MountScratchResponseB\xc9\x01\n" +
+	"\fMountScratch\x12%.sandbox.agent.v1.MountScratchRequest\x1a&.sandbox.agent.v1.MountScratchResponse\x12Q\n" +
+	"\bPutFiles\x12!.sandbox.agent.v1.PutFilesRequest\x1a\".sandbox.agent.v1.PutFilesResponse\x12S\n" +
+	"\bGetFiles\x12!.sandbox.agent.v1.GetFilesRequest\x1a\".sandbox.agent.v1.GetFilesResponse0\x01B\xc9\x01\n" +
 	"\x14com.sandbox.agent.v1B\n" +
 	"AgentProtoP\x01ZCgithub.com/redwan-cpp/MicroVM/internal/gen/sandbox/agent/v1;agentv1\xa2\x02\x03SAX\xaa\x02\x10Sandbox.Agent.V1\xca\x02\x10Sandbox\\Agent\\V1\xe2\x02\x1cSandbox\\Agent\\V1\\GPBMetadata\xea\x02\x12Sandbox::Agent::V1b\x06proto3"
 
@@ -739,39 +1212,54 @@ func file_sandbox_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_sandbox_agent_v1_agent_proto_rawDescData
 }
 
-var file_sandbox_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_sandbox_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_sandbox_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_sandbox_agent_v1_agent_proto_goTypes = []any{
-	(*HealthRequest)(nil),        // 0: sandbox.agent.v1.HealthRequest
-	(*HealthResponse)(nil),       // 1: sandbox.agent.v1.HealthResponse
-	(*ExecRequest)(nil),          // 2: sandbox.agent.v1.ExecRequest
-	(*ExecResponse)(nil),         // 3: sandbox.agent.v1.ExecResponse
-	(*ExitStatus)(nil),           // 4: sandbox.agent.v1.ExitStatus
-	(*SyncTimeRequest)(nil),      // 5: sandbox.agent.v1.SyncTimeRequest
-	(*SyncTimeResponse)(nil),     // 6: sandbox.agent.v1.SyncTimeResponse
-	(*ReseedRequest)(nil),        // 7: sandbox.agent.v1.ReseedRequest
-	(*ReseedResponse)(nil),       // 8: sandbox.agent.v1.ReseedResponse
-	(*MountScratchRequest)(nil),  // 9: sandbox.agent.v1.MountScratchRequest
-	(*MountScratchResponse)(nil), // 10: sandbox.agent.v1.MountScratchResponse
-	nil,                          // 11: sandbox.agent.v1.ExecRequest.EnvEntry
+	(FileStatus)(0),              // 0: sandbox.agent.v1.FileStatus
+	(*HealthRequest)(nil),        // 1: sandbox.agent.v1.HealthRequest
+	(*HealthResponse)(nil),       // 2: sandbox.agent.v1.HealthResponse
+	(*ExecRequest)(nil),          // 3: sandbox.agent.v1.ExecRequest
+	(*ExecResponse)(nil),         // 4: sandbox.agent.v1.ExecResponse
+	(*ExitStatus)(nil),           // 5: sandbox.agent.v1.ExitStatus
+	(*SyncTimeRequest)(nil),      // 6: sandbox.agent.v1.SyncTimeRequest
+	(*SyncTimeResponse)(nil),     // 7: sandbox.agent.v1.SyncTimeResponse
+	(*ReseedRequest)(nil),        // 8: sandbox.agent.v1.ReseedRequest
+	(*ReseedResponse)(nil),       // 9: sandbox.agent.v1.ReseedResponse
+	(*MountScratchRequest)(nil),  // 10: sandbox.agent.v1.MountScratchRequest
+	(*MountScratchResponse)(nil), // 11: sandbox.agent.v1.MountScratchResponse
+	(*InputFile)(nil),            // 12: sandbox.agent.v1.InputFile
+	(*PutFilesRequest)(nil),      // 13: sandbox.agent.v1.PutFilesRequest
+	(*PutFilesResponse)(nil),     // 14: sandbox.agent.v1.PutFilesResponse
+	(*GetFilesRequest)(nil),      // 15: sandbox.agent.v1.GetFilesRequest
+	(*GetFilesResponse)(nil),     // 16: sandbox.agent.v1.GetFilesResponse
+	(*FileHeader)(nil),           // 17: sandbox.agent.v1.FileHeader
+	nil,                          // 18: sandbox.agent.v1.ExecRequest.EnvEntry
 }
 var file_sandbox_agent_v1_agent_proto_depIdxs = []int32{
-	11, // 0: sandbox.agent.v1.ExecRequest.env:type_name -> sandbox.agent.v1.ExecRequest.EnvEntry
-	4,  // 1: sandbox.agent.v1.ExecResponse.exit:type_name -> sandbox.agent.v1.ExitStatus
-	0,  // 2: sandbox.agent.v1.AgentService.Health:input_type -> sandbox.agent.v1.HealthRequest
-	2,  // 3: sandbox.agent.v1.AgentService.Exec:input_type -> sandbox.agent.v1.ExecRequest
-	5,  // 4: sandbox.agent.v1.AgentService.SyncTime:input_type -> sandbox.agent.v1.SyncTimeRequest
-	7,  // 5: sandbox.agent.v1.AgentService.Reseed:input_type -> sandbox.agent.v1.ReseedRequest
-	9,  // 6: sandbox.agent.v1.AgentService.MountScratch:input_type -> sandbox.agent.v1.MountScratchRequest
-	1,  // 7: sandbox.agent.v1.AgentService.Health:output_type -> sandbox.agent.v1.HealthResponse
-	3,  // 8: sandbox.agent.v1.AgentService.Exec:output_type -> sandbox.agent.v1.ExecResponse
-	6,  // 9: sandbox.agent.v1.AgentService.SyncTime:output_type -> sandbox.agent.v1.SyncTimeResponse
-	8,  // 10: sandbox.agent.v1.AgentService.Reseed:output_type -> sandbox.agent.v1.ReseedResponse
-	10, // 11: sandbox.agent.v1.AgentService.MountScratch:output_type -> sandbox.agent.v1.MountScratchResponse
-	7,  // [7:12] is the sub-list for method output_type
-	2,  // [2:7] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	18, // 0: sandbox.agent.v1.ExecRequest.env:type_name -> sandbox.agent.v1.ExecRequest.EnvEntry
+	5,  // 1: sandbox.agent.v1.ExecResponse.exit:type_name -> sandbox.agent.v1.ExitStatus
+	12, // 2: sandbox.agent.v1.PutFilesRequest.files:type_name -> sandbox.agent.v1.InputFile
+	17, // 3: sandbox.agent.v1.GetFilesResponse.header:type_name -> sandbox.agent.v1.FileHeader
+	0,  // 4: sandbox.agent.v1.FileHeader.status:type_name -> sandbox.agent.v1.FileStatus
+	1,  // 5: sandbox.agent.v1.AgentService.Health:input_type -> sandbox.agent.v1.HealthRequest
+	3,  // 6: sandbox.agent.v1.AgentService.Exec:input_type -> sandbox.agent.v1.ExecRequest
+	6,  // 7: sandbox.agent.v1.AgentService.SyncTime:input_type -> sandbox.agent.v1.SyncTimeRequest
+	8,  // 8: sandbox.agent.v1.AgentService.Reseed:input_type -> sandbox.agent.v1.ReseedRequest
+	10, // 9: sandbox.agent.v1.AgentService.MountScratch:input_type -> sandbox.agent.v1.MountScratchRequest
+	13, // 10: sandbox.agent.v1.AgentService.PutFiles:input_type -> sandbox.agent.v1.PutFilesRequest
+	15, // 11: sandbox.agent.v1.AgentService.GetFiles:input_type -> sandbox.agent.v1.GetFilesRequest
+	2,  // 12: sandbox.agent.v1.AgentService.Health:output_type -> sandbox.agent.v1.HealthResponse
+	4,  // 13: sandbox.agent.v1.AgentService.Exec:output_type -> sandbox.agent.v1.ExecResponse
+	7,  // 14: sandbox.agent.v1.AgentService.SyncTime:output_type -> sandbox.agent.v1.SyncTimeResponse
+	9,  // 15: sandbox.agent.v1.AgentService.Reseed:output_type -> sandbox.agent.v1.ReseedResponse
+	11, // 16: sandbox.agent.v1.AgentService.MountScratch:output_type -> sandbox.agent.v1.MountScratchResponse
+	14, // 17: sandbox.agent.v1.AgentService.PutFiles:output_type -> sandbox.agent.v1.PutFilesResponse
+	16, // 18: sandbox.agent.v1.AgentService.GetFiles:output_type -> sandbox.agent.v1.GetFilesResponse
+	12, // [12:19] is the sub-list for method output_type
+	5,  // [5:12] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_sandbox_agent_v1_agent_proto_init() }
@@ -784,18 +1272,23 @@ func file_sandbox_agent_v1_agent_proto_init() {
 		(*ExecResponse_Stderr)(nil),
 		(*ExecResponse_Exit)(nil),
 	}
+	file_sandbox_agent_v1_agent_proto_msgTypes[15].OneofWrappers = []any{
+		(*GetFilesResponse_Header)(nil),
+		(*GetFilesResponse_Data)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sandbox_agent_v1_agent_proto_rawDesc), len(file_sandbox_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   12,
+			NumEnums:      1,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_sandbox_agent_v1_agent_proto_goTypes,
 		DependencyIndexes: file_sandbox_agent_v1_agent_proto_depIdxs,
+		EnumInfos:         file_sandbox_agent_v1_agent_proto_enumTypes,
 		MessageInfos:      file_sandbox_agent_v1_agent_proto_msgTypes,
 	}.Build()
 	File_sandbox_agent_v1_agent_proto = out.File
