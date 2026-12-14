@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -203,7 +204,10 @@ func sendFile(stream agentv1.AgentService_GetFilesServer, root int, p string, li
 	for sent < want {
 		n, err := r.Read(buf)
 		if n > 0 {
-			if err := stream.Send(&agentv1.GetFilesResponse{Event: &agentv1.GetFilesResponse_Data{Data: buf[:n]}}); err != nil {
+			// A copy per message: gRPC says a sent message must not change
+			// afterwards (a stats handler may read it later).
+			chunk := bytes.Clone(buf[:n])
+			if err := stream.Send(&agentv1.GetFilesResponse{Event: &agentv1.GetFilesResponse_Data{Data: chunk}}); err != nil {
 				return sent, err
 			}
 			sent += uint64(n)
