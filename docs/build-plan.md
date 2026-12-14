@@ -217,6 +217,7 @@ Upgrading to Part B: run `make guest snapshots` once (on a Mac, `scripts/macos/s
 | 4c (PR 1, review) | 0.3 | The overseer's findings on PR 1 (the claimed label escaping its quotes on the page, a dropped session dying of SIGPIPE, tools/list in the read loop, lazy connect, 30.0 as an integer, two docs fixes), wall-clock 2026-12-09 22:30–22:45, the full check list included |
 | 4d (Part A) | 0.6 | Python and bash in the guest and the PR 1 follow-ups, wall-clock time of the build in one sitting (2026-12-13 18:18–18:55), the baseline and after measurements, the apk format check, checks and the KVM e2e runs included; the Mac and the root run are not in it |
 | 4d (Part B) | 0.7 | Files into and out of a run, wall-clock time of the build in one sitting (2026-12-14 23:16–23:58), the KVM e2e runs, the docs' examples tried for real, and the full check list included; the Mac, the root run and a real Claude Code session are not in it |
+| 4d (Part B, review) | 0.1 | The overseer's findings on Part B (the e2e killer racing /proc, the NOT_REGULAR wording, the input-budget wording, one buffer per GetFiles chunk), wall-clock 2026-12-15 00:15–00:22, the repeated e2e subtest and the full check list included |
 
 ## Later (after the freeze)
 - Anchor the audit log's newest hash outside the file (for example in a second file root keeps, or a remote log), so removing the newest records or rewriting the whole chain is detected too (threat model T11)
