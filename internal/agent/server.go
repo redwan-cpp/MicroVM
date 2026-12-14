@@ -54,7 +54,7 @@ type Server struct {
 	mu          sync.Mutex
 	scratchSize uint64 // the mounted scratch disk's size, 0 before MountScratch
 	filesPut    bool   // PutFiles was called (it is accepted once)
-	execStarted bool   // Exec was called (PutFiles is refused from then on)
+	execStarted bool   // Exec was called after MountScratch (PutFiles is refused from then on)
 }
 
 // NewServer returns a Server that uses cfg.

@@ -71,8 +71,14 @@ func (s *Server) Exec(req *agentv1.ExecRequest, stream agentv1.AgentService_Exec
 	if err != nil {
 		return err
 	}
+	// No PutFiles after a command has run in this clone's /work. Only
+	// an Exec after MountScratch counts: the VM a snapshot is made from
+	// runs commands (uname, a check) before the snapshot, with no scratch
+	// disk mounted, and every clone wakes up with that state.
 	s.mu.Lock()
-	s.execStarted = true // no PutFiles after this
+	if s.scratchSize != 0 {
+		s.execStarted = true
+	}
 	s.mu.Unlock()
 
 	// ctx ends when the timeout runs out (cause errTimeout) or when the

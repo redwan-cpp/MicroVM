@@ -215,6 +215,18 @@ func TestPutFilesIsRefusedOutOfOrder(t *testing.T) {
 		t.Errorf("a second PutFiles: %v, want FailedPrecondition", err)
 	}
 
+	// An Exec before MountScratch (as in the VM a snapshot is made
+	// from) does not count; one after it does.
+	scratch3 := &fakeScratch{dir: t.TempDir()}
+	client3 := newClient(t, agent.NewServer(agent.Config{Scratch: scratch3}))
+	mustExecute(t, client3, &agentv1.ExecRequest{Argv: []string{"true"}})
+	if _, err := client3.MountScratch(t.Context(), &agentv1.MountScratchRequest{SizeBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client3.PutFiles(t.Context(), one); err != nil {
+		t.Errorf("PutFiles after an Exec before MountScratch: %v", err)
+	}
+
 	// After an Exec.
 	client2, _ := newFileAgent(t)
 	mustExecute(t, client2, &agentv1.ExecRequest{Argv: []string{"true"}})

@@ -67,7 +67,9 @@ type AgentServiceClient interface {
 	// Calling it again is fine: it changes nothing.
 	MountScratch(ctx context.Context, in *MountScratchRequest, opts ...grpc.CallOption) (*MountScratchResponse, error)
 	// PutFiles writes the run's input files under /work. It is accepted
-	// once per VM, only after MountScratch and only before the first Exec.
+	// once per VM, only after MountScratch and only before the first Exec
+	// after it (commands run before MountScratch, as in the VM a snapshot
+	// is made from, do not count).
 	// Each file is created new (never over an existing one, never through
 	// a symbolic link); missing folders are made with mode 0755. The whole
 	// input fits in one message: at most 16 files, each at most 128 KiB,
@@ -205,7 +207,9 @@ type AgentServiceServer interface {
 	// Calling it again is fine: it changes nothing.
 	MountScratch(context.Context, *MountScratchRequest) (*MountScratchResponse, error)
 	// PutFiles writes the run's input files under /work. It is accepted
-	// once per VM, only after MountScratch and only before the first Exec.
+	// once per VM, only after MountScratch and only before the first Exec
+	// after it (commands run before MountScratch, as in the VM a snapshot
+	// is made from, do not count).
 	// Each file is created new (never over an existing one, never through
 	// a symbolic link); missing folders are made with mode 0755. The whole
 	// input fits in one message: at most 16 files, each at most 128 KiB,
