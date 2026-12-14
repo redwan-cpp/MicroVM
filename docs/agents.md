@@ -26,7 +26,7 @@ Claude Code ──stdio (JSON-RPC)──> sandboxctl mcp ──Unix socket (gRPC
 
 Since week 4d the guest image has, on top of Alpine's BusyBox tools:
 
-- **Python 3.14** (`python3`) with **most of its standard library**: `json`, `csv`, `re`, `sqlite3`, `hashlib`, `zipfile`, `statistics`, `multiprocessing` and so on. One known gap: there is no time-zone database, so `zoneinfo` fails; `datetime.timezone` (fixed offsets, UTC) works. The modules come precompiled (`.pyc`), so an import does not compile anything. **No pip, no third-party packages** (numpy, pandas, requests, ...), and nothing can be installed: there is no network.
+- **Python 3.14** (`python3`) with **most of its standard library**: `json`, `csv`, `re`, `sqlite3`, `hashlib`, `zipfile`, `statistics`, `multiprocessing` and so on. Known gaps: there is no time-zone database, so `zoneinfo` fails (`datetime.timezone`, fixed offsets and UTC, works); the GUI modules (`tkinter`, `turtle`, `idlelib`) and `dbm.gnu` are not installed. The modules come precompiled (`.pyc`), so an import does not compile anything. **No pip, no third-party packages** (numpy, pandas, requests, ...), and nothing can be installed: there is no network.
 - **bash 5**, which runs every `sandbox_run` command (`bash -c`), so arrays, `[[ ]]` and `$(( ))` work.
 - Every command gets `PYTHONUNBUFFERED=1` (a script stopped by its timeout has already shown what it printed) and `PYTHONDONTWRITEBYTECODE=1` (nothing is kept anyway).
 
