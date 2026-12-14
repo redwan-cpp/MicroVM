@@ -266,8 +266,8 @@ func (g *getter) close() {
 }
 
 // abandon marks every path still without an answer as FileError because
-// of err. Detail is in the host's own words; what the agent said (the
-// message of a gRPC error it returned) goes to AgentError.
+// of err. Detail is in the host's own words; the gRPC error's message
+// (which an agent can write) goes to AgentError, as untrusted text.
 func (g *getter) abandon(err error) {
 	if g.open { // the file being received is not answered
 		g.open, g.data = false, nil
@@ -285,7 +285,7 @@ func (g *getter) abandon(err error) {
 		detail = "the transfer was cancelled"
 	case errors.As(err, &se):
 		st := se.GRPCStatus()
-		detail = fmt.Sprintf("the agent failed the call (%s)", st.Code())
+		detail = fmt.Sprintf("the call to the agent failed (%s)", st.Code())
 		agentText = cutString(st.Message(), maxAgentError)
 	}
 	for i := g.next; i < len(g.out); i++ {

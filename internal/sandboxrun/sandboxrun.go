@@ -217,7 +217,7 @@ func (e *Error) Error() string {
 	msg := e.Err.Error()
 	if st, ok := Status(e.Err); ok {
 		msg = fmt.Sprintf("%s (%s)", st.Message(), st.Code())
-		if cause := causeOf(e.Err); cause != "" {
+		if cause := causeOf(e.Err); cause != "" && !strings.Contains(msg, cause) {
 			msg = cause + ": " + msg
 		}
 	}
