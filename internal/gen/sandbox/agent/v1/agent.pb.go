@@ -46,7 +46,7 @@ const (
 	// FILE_STATUS_MISSING: nothing is there.
 	FileStatus_FILE_STATUS_MISSING FileStatus = 2
 	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, a
-	// device or a socket: not read.
+	// device, a socket, or something on another file system: not read.
 	FileStatus_FILE_STATUS_NOT_REGULAR FileStatus = 3
 	// FILE_STATUS_ERROR: it could not be read; error says why.
 	FileStatus_FILE_STATUS_ERROR FileStatus = 4

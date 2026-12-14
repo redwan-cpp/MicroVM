@@ -163,15 +163,18 @@ func sendFile(stream agentv1.AgentService_GetFilesServer, root int, p string, li
 		}})
 	}
 	// O_NONBLOCK: opening a FIFO for reading must not wait for a writer.
+	// RESOLVE_NO_XDEV: only files on the scratch disk itself; something
+	// mounted inside /work (the guest is root) is not read.
 	fd, err := unix.Openat2(root, p, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NOCTTY,
-		Resolve: resolveBeneath,
+		Resolve: resolveBeneath | unix.RESOLVE_NO_XDEV,
 	})
 	switch {
 	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
 		return 0, header(agentv1.FileStatus_FILE_STATUS_MISSING, 0, "")
 	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.EXDEV):
-		// A symbolic link, at the end of the path or on the way.
+		// A symbolic link, at the end of the path or on the way, or a
+		// path that crosses into another file system.
 		return 0, header(agentv1.FileStatus_FILE_STATUS_NOT_REGULAR, 0, "")
 	case err != nil:
 		return 0, header(agentv1.FileStatus_FILE_STATUS_ERROR, 0, "open: "+err.Error())

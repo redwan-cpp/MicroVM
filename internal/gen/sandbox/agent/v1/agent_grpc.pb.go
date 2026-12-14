@@ -77,7 +77,8 @@ type AgentServiceClient interface {
 	// GetFiles reads files back from /work after a command, in the order
 	// asked for. For each path it sends exactly one header and then, if
 	// the file was read, its bytes in chunks of at most 32 KiB. Only
-	// regular files are read, never through a symbolic link, and a FIFO
+	// regular files on the scratch disk itself are read (not through a
+	// symbolic link, not on a file system mounted inside /work), and a FIFO
 	// or device is reported, never opened for reading in a way that could
 	// block. The host checks everything it receives (docs/threat-model.md).
 	GetFiles(ctx context.Context, in *GetFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetFilesResponse], error)
@@ -214,7 +215,8 @@ type AgentServiceServer interface {
 	// GetFiles reads files back from /work after a command, in the order
 	// asked for. For each path it sends exactly one header and then, if
 	// the file was read, its bytes in chunks of at most 32 KiB. Only
-	// regular files are read, never through a symbolic link, and a FIFO
+	// regular files on the scratch disk itself are read (not through a
+	// symbolic link, not on a file system mounted inside /work), and a FIFO
 	// or device is reported, never opened for reading in a way that could
 	// block. The host checks everything it receives (docs/threat-model.md).
 	GetFiles(*GetFilesRequest, grpc.ServerStreamingServer[GetFilesResponse]) error
