@@ -105,7 +105,7 @@ func (c *client) printRun(r *daemonv1.RunInfo) {
 	start := r.GetCreatedAt().AsTime()
 	c.env.outf("created  %s\n", start.Local().Format(time.RFC3339Nano))
 	for _, t := range r.GetTransitions() {
-		line := fmt.Sprintf("  %-9s +%s", stateName(t.GetState()), ms(t.GetAt().AsTime().Sub(start)))
+		line := fmt.Sprintf("  %-13s +%s", stateName(t.GetState()), ms(t.GetAt().AsTime().Sub(start)))
 		if d := t.GetDetail(); d != "" {
 			line += "  " + firstLine(d)
 		}
@@ -127,6 +127,12 @@ func (c *client) printRun(r *daemonv1.RunInfo) {
 			us(t.GetQueuedUs()), us(t.GetRestoreUs()), us(t.GetPrepareUs()), us(t.GetScratchUs()), us(t.GetProcessStartUs()),
 			us(t.GetLoadSnapshotUs()), us(t.GetAgentReadyUs()), us(t.GetDeTwinUs()), us(t.GetMountUs()), us(t.GetExecUs()),
 			us(t.GetDestroyUs()), us(t.GetTotalUs()))
+		if t.GetPutFilesUs() != 0 || t.GetGetFilesUs() != 0 {
+			c.env.outf("files    put %s, get %s\n", us(t.GetPutFilesUs()), us(t.GetGetFilesUs()))
+		}
+		for _, f := range res.GetFiles() {
+			c.env.outf("file     %s\n", fileLine(f))
+		}
 	}
 }
 

@@ -84,6 +84,15 @@ type Run struct {
 	// jailer mode its UID) is not used again until the daemon restarts.
 	SlotRetired bool `json:"slot_retired,omitempty"`
 
+	// FilesIn are the run's input files and FilesOut its output paths,
+	// with what became of each. Sizes and SHA-256 are the host's own,
+	// from the bytes it sent and received; contents are never recorded.
+	// Records written before files existed have neither field and still
+	// verify (the hash covers the bytes as written). Their length is
+	// bounded by the daemon's limits (16 each).
+	FilesIn  []FileIn  `json:"files_in,omitempty"`
+	FilesOut []FileOut `json:"files_out,omitempty"`
+
 	// Transitions are every state change up to STOPPING.
 	Transitions []Transition `json:"transitions"`
 	// TimingsUS are the run's phases, in microseconds.
@@ -103,6 +112,33 @@ type Transition struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// FileIn is one input file of a run.
+type FileIn struct {
+	// Path is the name under /work.
+	Path string `json:"path"`
+	// Size is its length in bytes.
+	Size int `json:"size"`
+	// SHA256 is the hex SHA-256 of the bytes the host sent.
+	SHA256 string `json:"sha256"`
+	// Executable is true for mode 0755.
+	Executable bool `json:"executable,omitempty"`
+}
+
+// FileOut is one requested output path of a run.
+type FileOut struct {
+	// Path is the requested name under /work.
+	Path string `json:"path"`
+	// Status is RETURNED, TRUNCATED, MISSING, NOT_REGULAR, NOT_COLLECTED
+	// or ERROR; all but NOT_COLLECTED are guest-reported.
+	Status string `json:"status"`
+	// Size is how many bytes the host received.
+	Size uint64 `json:"size"`
+	// SHA256 is the hex SHA-256 of those bytes, computed by the host.
+	SHA256 string `json:"sha256,omitempty"`
+	// Detail is the host's reason for NOT_COLLECTED or ERROR.
+	Detail string `json:"detail,omitempty"`
+}
+
 // Timings are a run's phases in microseconds; see the daemon API's
 // Timings message for what each one covers.
 type Timings struct {
@@ -118,6 +154,9 @@ type Timings struct {
 	Exec         uint64 `json:"exec"`
 	Destroy      uint64 `json:"destroy"`
 	Total        uint64 `json:"total"`
+	// PutFiles and GetFiles are the file phases, only in runs with files.
+	PutFiles uint64 `json:"put_files,omitempty"`
+	GetFiles uint64 `json:"get_files,omitempty"`
 }
 
 // Rotation is the first record of a chain that replaced a broken (or

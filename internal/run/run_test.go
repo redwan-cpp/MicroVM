@@ -9,7 +9,7 @@ import (
 	"github.com/redwan-cpp/MicroVM/internal/agentclient"
 )
 
-var allStates = []State{Pending, Restoring, Mounting, Running, Stopping, Done, Failed}
+var allStates = []State{Pending, Restoring, Mounting, Running, Stopping, Done, Failed, PuttingFiles, GettingFiles}
 
 // TestAllowedTable spells out every pair of states: the whole state
 // machine in one table. Anything not listed as allowed is a bug.
@@ -17,8 +17,10 @@ func TestAllowedTable(t *testing.T) {
 	allowed := map[[2]State]bool{
 		{Pending, Restoring}: true, {Pending, Stopping}: true, {Pending, Failed}: true,
 		{Restoring, Mounting}: true, {Restoring, Stopping}: true, {Restoring, Failed}: true,
-		{Mounting, Running}: true, {Mounting, Stopping}: true, {Mounting, Failed}: true,
-		{Running, Stopping}: true, {Running, Failed}: true,
+		{Mounting, Running}: true, {Mounting, Stopping}: true, {Mounting, Failed}: true, {Mounting, PuttingFiles}: true,
+		{PuttingFiles, Running}: true, {PuttingFiles, Stopping}: true, {PuttingFiles, Failed}: true,
+		{Running, Stopping}: true, {Running, Failed}: true, {Running, GettingFiles}: true,
+		{GettingFiles, Stopping}: true, {GettingFiles, Failed}: true,
 		{Stopping, Done}: true, {Stopping, Failed}: true,
 	}
 	for _, from := range allStates {
@@ -43,7 +45,7 @@ func TestAllowedTable(t *testing.T) {
 }
 
 func TestStateNames(t *testing.T) {
-	want := []string{"PENDING", "RESTORING", "MOUNTING", "RUNNING", "STOPPING", "DONE", "FAILED"}
+	want := []string{"PENDING", "RESTORING", "MOUNTING", "RUNNING", "STOPPING", "DONE", "FAILED", "PUTTING_FILES", "GETTING_FILES"}
 	for i, s := range allStates {
 		if s.String() != want[i] {
 			t.Errorf("%d.String() = %q, want %q", int(s), s.String(), want[i])

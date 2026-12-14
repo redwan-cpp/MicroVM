@@ -20,6 +20,7 @@
   --phase-pending: #8b93a1;
   --phase-restoring: #0b4fd6;
   --phase-mounting: #7a3fd1;
+  --phase-files: #0b7285;
   --phase-running: #0a8a36;
   --phase-stopping: #c56a00;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -128,6 +129,7 @@ button, input, select { font: inherit; }
 .seg-PENDING { background: var(--phase-pending); }
 .seg-RESTORING { background: var(--phase-restoring); }
 .seg-MOUNTING { background: var(--phase-mounting); }
+.seg-PUTTING_FILES, .seg-GETTING_FILES { background: var(--phase-files); }
 .seg-RUNNING { background: var(--phase-running); }
 .seg-STOPPING { background: var(--phase-stopping); }
 .legend { display: flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; font-size: 0.75rem; color: var(--muted); }
@@ -135,6 +137,7 @@ button, input, select { font: inherit; }
 .legend .k-PENDING::before { background: var(--phase-pending); }
 .legend .k-RESTORING::before { background: var(--phase-restoring); }
 .legend .k-MOUNTING::before { background: var(--phase-mounting); }
+.legend .k-PUTTING_FILES::before, .legend .k-GETTING_FILES::before { background: var(--phase-files); }
 .legend .k-RUNNING::before { background: var(--phase-running); }
 .legend .k-STOPPING::before { background: var(--phase-stopping); }
 .legend .cur { color: var(--ink); font-weight: 800; }

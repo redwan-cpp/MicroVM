@@ -94,6 +94,41 @@ message RunRequest {
   // InvalidArgument, never cleaned up. Empty means no label. Recorded
   // as client_claimed in the audit log and in RunInfo.
   string client = 7;
+
+  // input_files are written under /work after the scratch disk is
+  // mounted and before the command starts (state PUTTING_FILES). The
+  // agent's rules apply (agent/v1 InputFile): names relative to /work of
+  // [A-Za-z0-9._-] components, at most 16 files, each at most 128 KiB,
+  // 512 KiB in all; stdin and the files together at most 960 KiB, so the
+  // request fits the 1 MiB message limit. A bad name or a limit refuses
+  // the request with InvalidArgument naming the file. If writing them
+  // fails, the run is FAILED and the command does not run. Their sizes
+  // and SHA-256 are recorded in the audit log, never their contents.
+  repeated InputFile input_files = 8;
+
+  // output_paths are read back from /work after the command (state
+  // GETTING_FILES), only if it EXITED by itself; at most 16, with the
+  // same name rules. Their bytes come in the Run stream as file events,
+  // and each path gets a status in RunResult.files.
+  repeated string output_paths = 9;
+
+  // max_output_file_bytes caps each returned file. 0 means the default
+  // of 1 MiB, which is also the maximum.
+  uint64 max_output_file_bytes = 10;
+
+  // max_output_files_bytes caps all returned files together. 0 means the
+  // default of 4 MiB, which is also the maximum.
+  uint64 max_output_files_bytes = 11;
+}
+
+// InputFile is one file to write under /work before the command.
+message InputFile {
+  // path is relative to /work, for example "data/input.csv".
+  string path = 1;
+  // content is the file's bytes.
+  bytes content = 2;
+  // executable makes the file mode 0755 instead of 0644.
+  bool executable = 3;
 }
 
 // RunResponse is one event of a run.
@@ -109,13 +144,33 @@ message RunResponse {
     bytes stderr = 3;
     // result is the final event: the run is DONE or FAILED.
     RunResult result = 4;
+    // file is the next piece of a returned output file. All pieces of
+    // one file come in order, one file after the other, before the
+    // result. Only files whose status ends up RETURNED or TRUNCATED have
+    // pieces, and the bytes come only here: never in Logs, never in the
+    // daemon's memory of the run.
+    FileChunk file = 5;
   }
 }
 
+// FileChunk is a piece of one returned file.
+message FileChunk {
+  // index is the path's position in RunRequest.output_paths.
+  uint32 index = 1;
+  // path is that path.
+  string path = 2;
+  // data is the next piece (at most 32 KiB).
+  bytes data = 3;
+}
+
 // RunState is where a run is in its life. A run moves forward only:
-// PENDING → RESTORING → MOUNTING → RUNNING → STOPPING → DONE, and from any
-// state before DONE it may fail. Every run ends with STOPPING (its clone
-// is destroyed and its audit record written) and then DONE or FAILED.
+// PENDING → RESTORING → MOUNTING → [PUTTING_FILES] → RUNNING →
+// [GETTING_FILES] → STOPPING → DONE, and from any state before DONE it
+// may fail. PUTTING_FILES happens only for a run with input files, and
+// GETTING_FILES only for a run with output paths whose command exited.
+// Every run ends with STOPPING (its clone is destroyed and its audit
+// record written) and then DONE or FAILED. The numbers are not the
+// order: PUTTING_FILES and GETTING_FILES were added later.
 enum RunState {
   // RUN_STATE_UNSPECIFIED is never sent.
   RUN_STATE_UNSPECIFIED = 0;
@@ -136,6 +191,12 @@ enum RunState {
   // RUN_STATE_FAILED: the run could not be carried out (no clone, a
   // broken agent, the caller went away, a failed cleanup, ...).
   RUN_STATE_FAILED = 7;
+  // RUN_STATE_PUTTING_FILES: writing the input files under /work, after
+  // MOUNTING and before RUNNING.
+  RUN_STATE_PUTTING_FILES = 8;
+  // RUN_STATE_GETTING_FILES: reading the output files back, after
+  // RUNNING (the command has exited) and before STOPPING.
+  RUN_STATE_GETTING_FILES = 9;
 }
 
 // StateChange is one step of a run.
@@ -211,6 +272,54 @@ message RunResult {
   // when cleaning up failed. It may quote text from the guest, with
   // control characters removed.
   string error = 11;
+  // files has one entry per RunRequest.output_paths, in that order.
+  repeated OutputFile files = 12;
+}
+
+// FileStatus is what became of one output path, in the host's own words.
+// Every status but NOT_COLLECTED rests on what the guest's agent
+// reported, so it is guest-reported: untrusted, like the file's bytes.
+enum FileStatus {
+  // FILE_STATUS_UNSPECIFIED is never sent.
+  FILE_STATUS_UNSPECIFIED = 0;
+  // FILE_STATUS_RETURNED: the whole file came back.
+  FILE_STATUS_RETURNED = 1;
+  // FILE_STATUS_TRUNCATED: less came back than the file holds (a cap was
+  // reached).
+  FILE_STATUS_TRUNCATED = 2;
+  // FILE_STATUS_MISSING: there is nothing at that path.
+  FILE_STATUS_MISSING = 3;
+  // FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, a
+  // device or a socket; not read.
+  FILE_STATUS_NOT_REGULAR = 4;
+  // FILE_STATUS_NOT_COLLECTED: the host did not read it back, because
+  // the command did not exit by itself (it timed out, filled its output
+  // cap, or the run failed); detail says which.
+  FILE_STATUS_NOT_COLLECTED = 5;
+  // FILE_STATUS_ERROR: it could not be read or received; detail says
+  // why, agent_error what the agent said.
+  FILE_STATUS_ERROR = 6;
+}
+
+// OutputFile is the status of one output path.
+message OutputFile {
+  // path is the requested path.
+  string path = 1;
+  // status is what became of it.
+  FileStatus status = 2;
+  // size_bytes is how many bytes the host received and passed on.
+  uint64 size_bytes = 3;
+  // reported_size_bytes is the file's size as the guest claims it
+  // (RETURNED and TRUNCATED): information only.
+  uint64 reported_size_bytes = 4;
+  // sha256 is the hex SHA-256 of the bytes passed on, computed by the
+  // host; empty when none were.
+  string sha256 = 5;
+  // detail is the host's explanation for NOT_COLLECTED and ERROR.
+  string detail = 6;
+  // agent_error is what the guest's agent said about an ERROR, with
+  // control characters removed: untrusted text.
+  string agent_error = 7;
 }
 
 // Timings are the phases of one run, in microseconds, measured on the
@@ -243,6 +352,11 @@ message Timings {
   uint64 destroy_us = 11;
   // total_us is from the request's arrival to the end of STOPPING.
   uint64 total_us = 12;
+  // put_files_us is writing the input files (PUTTING_FILES); 0 without.
+  uint64 put_files_us = 13;
+  // get_files_us is reading the output files back (GETTING_FILES); 0
+  // without.
+  uint64 get_files_us = 14;
 }
 
 // ListRequest says which runs to list.

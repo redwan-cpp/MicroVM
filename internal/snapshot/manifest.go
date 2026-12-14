@@ -24,7 +24,11 @@ import (
 // disk, not guest/out/rootfs.ext4) and would quietly keep serving the old
 // image and agent; raising the format makes it say "run make snapshots"
 // instead.
-const ManifestFormat = 4
+//
+// Format 5 (week 4d, part B) changes no field either: it marks the agent
+// that has PutFiles and GetFiles. An older store would answer them with
+// Unimplemented; it is refused with "run make snapshots" instead.
+const ManifestFormat = 5
 
 // maxManifestSize is the largest manifest.json we read.
 const maxManifestSize = 64 << 10

@@ -132,22 +132,25 @@ func TestReadManifestIsStrict(t *testing.T) {
 	}
 }
 
-// TestFormat3StoreIsRefused: a store built before the guest had Python
-// (format 3, every field of today's layout) is refused with the hint to
+// TestOldStoresAreRefused: a store built before the guest had Python
+// (format 3) or before the agent had PutFiles and GetFiles (format 4),
+// each with every field of today's layout, is refused with the hint to
 // rebuild it, not opened with its old image and agent.
-func TestFormat3StoreIsRefused(t *testing.T) {
-	if ManifestFormat < 4 {
-		t.Fatalf("ManifestFormat is %d; the image with Python needs at least 4", ManifestFormat)
+func TestOldStoresAreRefused(t *testing.T) {
+	if ManifestFormat < 5 {
+		t.Fatalf("ManifestFormat is %d; the agent with files needs at least 5", ManifestFormat)
 	}
-	dir := t.TempDir()
-	m := &Manifest{Format: 3, Arch: ArchX86_64, Class: "small", VCPUs: 1, MemoryMiB: 256, ScratchMiB: 64,
-		FirecrackerVersion: "v1.17.0", KernelVersion: "6.1.155", ColdBootUS: 81234, CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
-	if err := writeManifest(dir, m); err != nil {
-		t.Fatal(err)
-	}
-	_, err := readManifest(dir)
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("has format 3, this build reads %d: run make snapshots", ManifestFormat)) {
-		t.Errorf("a format 3 manifest: %v; want the run make snapshots error", err)
+	for _, format := range []int{3, 4} {
+		dir := t.TempDir()
+		m := &Manifest{Format: format, Arch: ArchX86_64, Class: "small", VCPUs: 1, MemoryMiB: 256, ScratchMiB: 64,
+			FirecrackerVersion: "v1.17.0", KernelVersion: "6.1.155", ColdBootUS: 81234, CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+		if err := writeManifest(dir, m); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readManifest(dir)
+		if want := fmt.Sprintf("has format %d, this build reads %d: run make snapshots", format, ManifestFormat); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a format %d manifest: %v; want the run make snapshots error", format, err)
+		}
 	}
 }
 

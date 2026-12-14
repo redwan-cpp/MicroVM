@@ -75,8 +75,9 @@
 
   // ---- State -----------------------------------------------------------
 
-  const PHASES = ['PENDING', 'RESTORING', 'MOUNTING', 'RUNNING', 'STOPPING'];
-  const PHASE_LABEL = { PENDING: 'queued', RESTORING: 'restore', MOUNTING: 'mount', RUNNING: 'run', STOPPING: 'stop' };
+  // PUTTING_FILES and GETTING_FILES appear only in runs with files.
+  const PHASES = ['PENDING', 'RESTORING', 'MOUNTING', 'PUTTING_FILES', 'RUNNING', 'GETTING_FILES', 'STOPPING'];
+  const PHASE_LABEL = { PENDING: 'queued', RESTORING: 'restore', MOUNTING: 'mount', PUTTING_FILES: 'files in', RUNNING: 'run', GETTING_FILES: 'files out', STOPPING: 'stop' };
   const LANE_KEEP = 64 * 1024; // characters of output each lane keeps
 
   const S = {

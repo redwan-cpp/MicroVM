@@ -14,6 +14,7 @@ import (
 	"time"
 
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
+	"github.com/redwan-cpp/MicroVM/internal/textsafe"
 )
 
 const (
@@ -227,7 +228,7 @@ func exitCode(r *daemonv1.RunResult) int {
 
 // printState shows one state change on stderr (-v).
 func (c *client) printState(s *daemonv1.StateChange, start time.Time) {
-	line := fmt.Sprintf("sandboxctl: %-9s +%s", stateName(s.GetState()), ms(s.GetAt().AsTime().Sub(start)))
+	line := fmt.Sprintf("sandboxctl: %-13s +%s", stateName(s.GetState()), ms(s.GetAt().AsTime().Sub(start)))
 	if d := s.GetDetail(); d != "" {
 		line += "  " + firstLine(d)
 	}
@@ -262,6 +263,33 @@ func outcomeText(r *daemonv1.RunResult) string {
 		return fmt.Sprintf("%s %d", name, r.GetExitCode())
 	}
 	return name
+}
+
+// fileLine describes one output path's status in one line, for example
+// `report.json: RETURNED, 1234 bytes (sha256 ab12...)`. The statuses
+// other than NOT_COLLECTED come from the guest, and say so.
+func fileLine(f *daemonv1.OutputFile) string {
+	st := strings.TrimPrefix(f.GetStatus().String(), "FILE_STATUS_")
+	line := fmt.Sprintf("%s: %s", textsafe.Clean(f.GetPath(), 256), st)
+	switch f.GetStatus() {
+	case daemonv1.FileStatus_FILE_STATUS_RETURNED:
+		line += fmt.Sprintf(", %d bytes", f.GetSizeBytes())
+	case daemonv1.FileStatus_FILE_STATUS_TRUNCATED:
+		line += fmt.Sprintf(", %d of %d bytes", f.GetSizeBytes(), f.GetReportedSizeBytes())
+	}
+	if sum := f.GetSha256(); sum != "" {
+		line += " (sha256 " + textsafe.Clean(sum, 64) + ")"
+	}
+	if d := f.GetDetail(); d != "" {
+		line += "; " + textsafe.Clean(d, 512)
+	}
+	if e := f.GetAgentError(); e != "" {
+		line += "; the agent said: " + strconv.Quote(textsafe.Clean(e, 512))
+	}
+	if f.GetStatus() != daemonv1.FileStatus_FILE_STATUS_NOT_COLLECTED {
+		line += " [guest-reported]"
+	}
+	return line
 }
 
 func stateName(s daemonv1.RunState) string { return strings.TrimPrefix(s.String(), "RUN_STATE_") }

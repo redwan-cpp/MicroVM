@@ -37,9 +37,13 @@ const (
 )
 
 // RunState is where a run is in its life. A run moves forward only:
-// PENDING → RESTORING → MOUNTING → RUNNING → STOPPING → DONE, and from any
-// state before DONE it may fail. Every run ends with STOPPING (its clone
-// is destroyed and its audit record written) and then DONE or FAILED.
+// PENDING → RESTORING → MOUNTING → [PUTTING_FILES] → RUNNING →
+// [GETTING_FILES] → STOPPING → DONE, and from any state before DONE it
+// may fail. PUTTING_FILES happens only for a run with input files, and
+// GETTING_FILES only for a run with output paths whose command exited.
+// Every run ends with STOPPING (its clone is destroyed and its audit
+// record written) and then DONE or FAILED. The numbers are not the
+// order: PUTTING_FILES and GETTING_FILES were added later.
 type RunState int32
 
 const (
@@ -62,6 +66,12 @@ const (
 	// RUN_STATE_FAILED: the run could not be carried out (no clone, a
 	// broken agent, the caller went away, a failed cleanup, ...).
 	RunState_RUN_STATE_FAILED RunState = 7
+	// RUN_STATE_PUTTING_FILES: writing the input files under /work, after
+	// MOUNTING and before RUNNING.
+	RunState_RUN_STATE_PUTTING_FILES RunState = 8
+	// RUN_STATE_GETTING_FILES: reading the output files back, after
+	// RUNNING (the command has exited) and before STOPPING.
+	RunState_RUN_STATE_GETTING_FILES RunState = 9
 )
 
 // Enum value maps for RunState.
@@ -75,16 +85,20 @@ var (
 		5: "RUN_STATE_STOPPING",
 		6: "RUN_STATE_DONE",
 		7: "RUN_STATE_FAILED",
+		8: "RUN_STATE_PUTTING_FILES",
+		9: "RUN_STATE_GETTING_FILES",
 	}
 	RunState_value = map[string]int32{
-		"RUN_STATE_UNSPECIFIED": 0,
-		"RUN_STATE_PENDING":     1,
-		"RUN_STATE_RESTORING":   2,
-		"RUN_STATE_MOUNTING":    3,
-		"RUN_STATE_RUNNING":     4,
-		"RUN_STATE_STOPPING":    5,
-		"RUN_STATE_DONE":        6,
-		"RUN_STATE_FAILED":      7,
+		"RUN_STATE_UNSPECIFIED":   0,
+		"RUN_STATE_PENDING":       1,
+		"RUN_STATE_RESTORING":     2,
+		"RUN_STATE_MOUNTING":      3,
+		"RUN_STATE_RUNNING":       4,
+		"RUN_STATE_STOPPING":      5,
+		"RUN_STATE_DONE":          6,
+		"RUN_STATE_FAILED":        7,
+		"RUN_STATE_PUTTING_FILES": 8,
+		"RUN_STATE_GETTING_FILES": 9,
 	}
 )
 
@@ -234,6 +248,82 @@ func (Mode) EnumDescriptor() ([]byte, []int) {
 	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{2}
 }
 
+// FileStatus is what became of one output path, in the host's own words.
+// Every status but NOT_COLLECTED rests on what the guest's agent
+// reported, so it is guest-reported: untrusted, like the file's bytes.
+type FileStatus int32
+
+const (
+	// FILE_STATUS_UNSPECIFIED is never sent.
+	FileStatus_FILE_STATUS_UNSPECIFIED FileStatus = 0
+	// FILE_STATUS_RETURNED: the whole file came back.
+	FileStatus_FILE_STATUS_RETURNED FileStatus = 1
+	// FILE_STATUS_TRUNCATED: less came back than the file holds (a cap was
+	// reached).
+	FileStatus_FILE_STATUS_TRUNCATED FileStatus = 2
+	// FILE_STATUS_MISSING: there is nothing at that path.
+	FileStatus_FILE_STATUS_MISSING FileStatus = 3
+	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, a
+	// device or a socket; not read.
+	FileStatus_FILE_STATUS_NOT_REGULAR FileStatus = 4
+	// FILE_STATUS_NOT_COLLECTED: the host did not read it back, because
+	// the command did not exit by itself (it timed out, filled its output
+	// cap, or the run failed); detail says which.
+	FileStatus_FILE_STATUS_NOT_COLLECTED FileStatus = 5
+	// FILE_STATUS_ERROR: it could not be read or received; detail says
+	// why, agent_error what the agent said.
+	FileStatus_FILE_STATUS_ERROR FileStatus = 6
+)
+
+// Enum value maps for FileStatus.
+var (
+	FileStatus_name = map[int32]string{
+		0: "FILE_STATUS_UNSPECIFIED",
+		1: "FILE_STATUS_RETURNED",
+		2: "FILE_STATUS_TRUNCATED",
+		3: "FILE_STATUS_MISSING",
+		4: "FILE_STATUS_NOT_REGULAR",
+		5: "FILE_STATUS_NOT_COLLECTED",
+		6: "FILE_STATUS_ERROR",
+	}
+	FileStatus_value = map[string]int32{
+		"FILE_STATUS_UNSPECIFIED":   0,
+		"FILE_STATUS_RETURNED":      1,
+		"FILE_STATUS_TRUNCATED":     2,
+		"FILE_STATUS_MISSING":       3,
+		"FILE_STATUS_NOT_REGULAR":   4,
+		"FILE_STATUS_NOT_COLLECTED": 5,
+		"FILE_STATUS_ERROR":         6,
+	}
+)
+
+func (x FileStatus) Enum() *FileStatus {
+	p := new(FileStatus)
+	*p = x
+	return p
+}
+
+func (x FileStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FileStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_sandbox_daemon_v1_sandbox_proto_enumTypes[3].Descriptor()
+}
+
+func (FileStatus) Type() protoreflect.EnumType {
+	return &file_sandbox_daemon_v1_sandbox_proto_enumTypes[3]
+}
+
+func (x FileStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FileStatus.Descriptor instead.
+func (FileStatus) EnumDescriptor() ([]byte, []int) {
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{3}
+}
+
 // HostKind says whether the daemon's host is a physical machine or
 // itself a VM. Timings measured inside a VM (nested virtualization) are
 // not those of a physical machine, so they are always labelled.
@@ -279,11 +369,11 @@ func (x HostKind) String() string {
 }
 
 func (HostKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_sandbox_daemon_v1_sandbox_proto_enumTypes[3].Descriptor()
+	return file_sandbox_daemon_v1_sandbox_proto_enumTypes[4].Descriptor()
 }
 
 func (HostKind) Type() protoreflect.EnumType {
-	return &file_sandbox_daemon_v1_sandbox_proto_enumTypes[3]
+	return &file_sandbox_daemon_v1_sandbox_proto_enumTypes[4]
 }
 
 func (x HostKind) Number() protoreflect.EnumNumber {
@@ -292,7 +382,7 @@ func (x HostKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HostKind.Descriptor instead.
 func (HostKind) EnumDescriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{3}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{4}
 }
 
 // RunRequest describes one run. Fields this version does not know are
@@ -334,9 +424,30 @@ type RunRequest struct {
 	// of printable ASCII (0x20 to 0x7E); anything else is rejected with
 	// InvalidArgument, never cleaned up. Empty means no label. Recorded
 	// as client_claimed in the audit log and in RunInfo.
-	Client        string `protobuf:"bytes,7,opt,name=client,proto3" json:"client,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Client string `protobuf:"bytes,7,opt,name=client,proto3" json:"client,omitempty"`
+	// input_files are written under /work after the scratch disk is
+	// mounted and before the command starts (state PUTTING_FILES). The
+	// agent's rules apply (agent/v1 InputFile): names relative to /work of
+	// [A-Za-z0-9._-] components, at most 16 files, each at most 128 KiB,
+	// 512 KiB in all; stdin and the files together at most 960 KiB, so the
+	// request fits the 1 MiB message limit. A bad name or a limit refuses
+	// the request with InvalidArgument naming the file. If writing them
+	// fails, the run is FAILED and the command does not run. Their sizes
+	// and SHA-256 are recorded in the audit log, never their contents.
+	InputFiles []*InputFile `protobuf:"bytes,8,rep,name=input_files,json=inputFiles,proto3" json:"input_files,omitempty"`
+	// output_paths are read back from /work after the command (state
+	// GETTING_FILES), only if it EXITED by itself; at most 16, with the
+	// same name rules. Their bytes come in the Run stream as file events,
+	// and each path gets a status in RunResult.files.
+	OutputPaths []string `protobuf:"bytes,9,rep,name=output_paths,json=outputPaths,proto3" json:"output_paths,omitempty"`
+	// max_output_file_bytes caps each returned file. 0 means the default
+	// of 1 MiB, which is also the maximum.
+	MaxOutputFileBytes uint64 `protobuf:"varint,10,opt,name=max_output_file_bytes,json=maxOutputFileBytes,proto3" json:"max_output_file_bytes,omitempty"`
+	// max_output_files_bytes caps all returned files together. 0 means the
+	// default of 4 MiB, which is also the maximum.
+	MaxOutputFilesBytes uint64 `protobuf:"varint,11,opt,name=max_output_files_bytes,json=maxOutputFilesBytes,proto3" json:"max_output_files_bytes,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RunRequest) Reset() {
@@ -418,6 +529,98 @@ func (x *RunRequest) GetClient() string {
 	return ""
 }
 
+func (x *RunRequest) GetInputFiles() []*InputFile {
+	if x != nil {
+		return x.InputFiles
+	}
+	return nil
+}
+
+func (x *RunRequest) GetOutputPaths() []string {
+	if x != nil {
+		return x.OutputPaths
+	}
+	return nil
+}
+
+func (x *RunRequest) GetMaxOutputFileBytes() uint64 {
+	if x != nil {
+		return x.MaxOutputFileBytes
+	}
+	return 0
+}
+
+func (x *RunRequest) GetMaxOutputFilesBytes() uint64 {
+	if x != nil {
+		return x.MaxOutputFilesBytes
+	}
+	return 0
+}
+
+// InputFile is one file to write under /work before the command.
+type InputFile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// path is relative to /work, for example "data/input.csv".
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// content is the file's bytes.
+	Content []byte `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	// executable makes the file mode 0755 instead of 0644.
+	Executable    bool `protobuf:"varint,3,opt,name=executable,proto3" json:"executable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InputFile) Reset() {
+	*x = InputFile{}
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InputFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InputFile) ProtoMessage() {}
+
+func (x *InputFile) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InputFile.ProtoReflect.Descriptor instead.
+func (*InputFile) Descriptor() ([]byte, []int) {
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *InputFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *InputFile) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *InputFile) GetExecutable() bool {
+	if x != nil {
+		return x.Executable
+	}
+	return false
+}
+
 // RunResponse is one event of a run.
 type RunResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -429,6 +632,7 @@ type RunResponse struct {
 	//	*RunResponse_Stdout
 	//	*RunResponse_Stderr
 	//	*RunResponse_Result
+	//	*RunResponse_File
 	Event         isRunResponse_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -436,7 +640,7 @@ type RunResponse struct {
 
 func (x *RunResponse) Reset() {
 	*x = RunResponse{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[1]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -448,7 +652,7 @@ func (x *RunResponse) String() string {
 func (*RunResponse) ProtoMessage() {}
 
 func (x *RunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[1]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -461,7 +665,7 @@ func (x *RunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunResponse.ProtoReflect.Descriptor instead.
 func (*RunResponse) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{1}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *RunResponse) GetEvent() isRunResponse_Event {
@@ -507,6 +711,15 @@ func (x *RunResponse) GetResult() *RunResult {
 	return nil
 }
 
+func (x *RunResponse) GetFile() *FileChunk {
+	if x != nil {
+		if x, ok := x.Event.(*RunResponse_File); ok {
+			return x.File
+		}
+	}
+	return nil
+}
+
 type isRunResponse_Event interface {
 	isRunResponse_Event()
 }
@@ -532,6 +745,15 @@ type RunResponse_Result struct {
 	Result *RunResult `protobuf:"bytes,4,opt,name=result,proto3,oneof"`
 }
 
+type RunResponse_File struct {
+	// file is the next piece of a returned output file. All pieces of
+	// one file come in order, one file after the other, before the
+	// result. Only files whose status ends up RETURNED or TRUNCATED have
+	// pieces, and the bytes come only here: never in Logs, never in the
+	// daemon's memory of the run.
+	File *FileChunk `protobuf:"bytes,5,opt,name=file,proto3,oneof"`
+}
+
 func (*RunResponse_State) isRunResponse_Event() {}
 
 func (*RunResponse_Stdout) isRunResponse_Event() {}
@@ -539,6 +761,72 @@ func (*RunResponse_Stdout) isRunResponse_Event() {}
 func (*RunResponse_Stderr) isRunResponse_Event() {}
 
 func (*RunResponse_Result) isRunResponse_Event() {}
+
+func (*RunResponse_File) isRunResponse_Event() {}
+
+// FileChunk is a piece of one returned file.
+type FileChunk struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// index is the path's position in RunRequest.output_paths.
+	Index uint32 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	// path is that path.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// data is the next piece (at most 32 KiB).
+	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileChunk) Reset() {
+	*x = FileChunk{}
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileChunk) ProtoMessage() {}
+
+func (x *FileChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileChunk.ProtoReflect.Descriptor instead.
+func (*FileChunk) Descriptor() ([]byte, []int) {
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *FileChunk) GetIndex() uint32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *FileChunk) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
 
 // StateChange is one step of a run.
 type StateChange struct {
@@ -559,7 +847,7 @@ type StateChange struct {
 
 func (x *StateChange) Reset() {
 	*x = StateChange{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[2]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -571,7 +859,7 @@ func (x *StateChange) String() string {
 func (*StateChange) ProtoMessage() {}
 
 func (x *StateChange) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[2]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -584,7 +872,7 @@ func (x *StateChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateChange.ProtoReflect.Descriptor instead.
 func (*StateChange) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{2}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *StateChange) GetState() RunState {
@@ -645,14 +933,16 @@ type RunResult struct {
 	// error says what went wrong when the outcome is OUTCOME_FAILED, or
 	// when cleaning up failed. It may quote text from the guest, with
 	// control characters removed.
-	Error         string `protobuf:"bytes,11,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,11,opt,name=error,proto3" json:"error,omitempty"`
+	// files has one entry per RunRequest.output_paths, in that order.
+	Files         []*OutputFile `protobuf:"bytes,12,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunResult) Reset() {
 	*x = RunResult{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[3]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -664,7 +954,7 @@ func (x *RunResult) String() string {
 func (*RunResult) ProtoMessage() {}
 
 func (x *RunResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[3]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -677,7 +967,7 @@ func (x *RunResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunResult.ProtoReflect.Descriptor instead.
 func (*RunResult) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{3}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RunResult) GetRunId() string {
@@ -757,6 +1047,116 @@ func (x *RunResult) GetError() string {
 	return ""
 }
 
+func (x *RunResult) GetFiles() []*OutputFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// OutputFile is the status of one output path.
+type OutputFile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// path is the requested path.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// status is what became of it.
+	Status FileStatus `protobuf:"varint,2,opt,name=status,proto3,enum=sandbox.daemon.v1.FileStatus" json:"status,omitempty"`
+	// size_bytes is how many bytes the host received and passed on.
+	SizeBytes uint64 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// reported_size_bytes is the file's size as the guest claims it
+	// (RETURNED and TRUNCATED): information only.
+	ReportedSizeBytes uint64 `protobuf:"varint,4,opt,name=reported_size_bytes,json=reportedSizeBytes,proto3" json:"reported_size_bytes,omitempty"`
+	// sha256 is the hex SHA-256 of the bytes passed on, computed by the
+	// host; empty when none were.
+	Sha256 string `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// detail is the host's explanation for NOT_COLLECTED and ERROR.
+	Detail string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
+	// agent_error is what the guest's agent said about an ERROR, with
+	// control characters removed: untrusted text.
+	AgentError    string `protobuf:"bytes,7,opt,name=agent_error,json=agentError,proto3" json:"agent_error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputFile) Reset() {
+	*x = OutputFile{}
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputFile) ProtoMessage() {}
+
+func (x *OutputFile) ProtoReflect() protoreflect.Message {
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputFile.ProtoReflect.Descriptor instead.
+func (*OutputFile) Descriptor() ([]byte, []int) {
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *OutputFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *OutputFile) GetStatus() FileStatus {
+	if x != nil {
+		return x.Status
+	}
+	return FileStatus_FILE_STATUS_UNSPECIFIED
+}
+
+func (x *OutputFile) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *OutputFile) GetReportedSizeBytes() uint64 {
+	if x != nil {
+		return x.ReportedSizeBytes
+	}
+	return 0
+}
+
+func (x *OutputFile) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *OutputFile) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *OutputFile) GetAgentError() string {
+	if x != nil {
+		return x.AgentError
+	}
+	return ""
+}
+
 // Timings are the phases of one run, in microseconds, measured on the
 // host.
 type Timings struct {
@@ -787,14 +1187,19 @@ type Timings struct {
 	// destroy_us is destroying the clone.
 	DestroyUs uint64 `protobuf:"varint,11,opt,name=destroy_us,json=destroyUs,proto3" json:"destroy_us,omitempty"`
 	// total_us is from the request's arrival to the end of STOPPING.
-	TotalUs       uint64 `protobuf:"varint,12,opt,name=total_us,json=totalUs,proto3" json:"total_us,omitempty"`
+	TotalUs uint64 `protobuf:"varint,12,opt,name=total_us,json=totalUs,proto3" json:"total_us,omitempty"`
+	// put_files_us is writing the input files (PUTTING_FILES); 0 without.
+	PutFilesUs uint64 `protobuf:"varint,13,opt,name=put_files_us,json=putFilesUs,proto3" json:"put_files_us,omitempty"`
+	// get_files_us is reading the output files back (GETTING_FILES); 0
+	// without.
+	GetFilesUs    uint64 `protobuf:"varint,14,opt,name=get_files_us,json=getFilesUs,proto3" json:"get_files_us,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Timings) Reset() {
 	*x = Timings{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[4]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -806,7 +1211,7 @@ func (x *Timings) String() string {
 func (*Timings) ProtoMessage() {}
 
 func (x *Timings) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[4]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -819,7 +1224,7 @@ func (x *Timings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Timings.ProtoReflect.Descriptor instead.
 func (*Timings) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{4}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Timings) GetQueuedUs() uint64 {
@@ -906,6 +1311,20 @@ func (x *Timings) GetTotalUs() uint64 {
 	return 0
 }
 
+func (x *Timings) GetPutFilesUs() uint64 {
+	if x != nil {
+		return x.PutFilesUs
+	}
+	return 0
+}
+
+func (x *Timings) GetGetFilesUs() uint64 {
+	if x != nil {
+		return x.GetFilesUs
+	}
+	return 0
+}
+
 // ListRequest says which runs to list.
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -917,7 +1336,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[5]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -929,7 +1348,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[5]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -942,7 +1361,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{5}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListRequest) GetAll() bool {
@@ -963,7 +1382,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[6]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -975,7 +1394,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[6]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -988,7 +1407,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{6}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListResponse) GetRuns() []*RunInfo {
@@ -1034,7 +1453,7 @@ type RunInfo struct {
 
 func (x *RunInfo) Reset() {
 	*x = RunInfo{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[7]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1046,7 +1465,7 @@ func (x *RunInfo) String() string {
 func (*RunInfo) ProtoMessage() {}
 
 func (x *RunInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[7]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1059,7 +1478,7 @@ func (x *RunInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunInfo.ProtoReflect.Descriptor instead.
 func (*RunInfo) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{7}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RunInfo) GetRunId() string {
@@ -1150,7 +1569,7 @@ type LogsRequest struct {
 
 func (x *LogsRequest) Reset() {
 	*x = LogsRequest{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[8]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1162,7 +1581,7 @@ func (x *LogsRequest) String() string {
 func (*LogsRequest) ProtoMessage() {}
 
 func (x *LogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[8]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1175,7 +1594,7 @@ func (x *LogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogsRequest.ProtoReflect.Descriptor instead.
 func (*LogsRequest) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{8}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *LogsRequest) GetRunId() string {
@@ -1215,7 +1634,7 @@ type LogsResponse struct {
 
 func (x *LogsResponse) Reset() {
 	*x = LogsResponse{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[9]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1646,7 @@ func (x *LogsResponse) String() string {
 func (*LogsResponse) ProtoMessage() {}
 
 func (x *LogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[9]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1659,7 @@ func (x *LogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogsResponse.ProtoReflect.Descriptor instead.
 func (*LogsResponse) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{9}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *LogsResponse) GetRunId() string {
@@ -1315,7 +1734,7 @@ type OutputChunk struct {
 
 func (x *OutputChunk) Reset() {
 	*x = OutputChunk{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[10]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1746,7 @@ func (x *OutputChunk) String() string {
 func (*OutputChunk) ProtoMessage() {}
 
 func (x *OutputChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[10]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1759,7 @@ func (x *OutputChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputChunk.ProtoReflect.Descriptor instead.
 func (*OutputChunk) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{10}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *OutputChunk) GetData() isOutputChunk_Data {
@@ -1397,7 +1816,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[11]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1409,7 +1828,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[11]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1422,7 +1841,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{11}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetRequest) GetRunId() string {
@@ -1443,7 +1862,7 @@ type GetResponse struct {
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[12]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1455,7 +1874,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[12]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1468,7 +1887,7 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{12}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetResponse) GetRun() *RunInfo {
@@ -1487,7 +1906,7 @@ type InfoRequest struct {
 
 func (x *InfoRequest) Reset() {
 	*x = InfoRequest{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[13]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1499,7 +1918,7 @@ func (x *InfoRequest) String() string {
 func (*InfoRequest) ProtoMessage() {}
 
 func (x *InfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[13]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1512,7 +1931,7 @@ func (x *InfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoRequest.ProtoReflect.Descriptor instead.
 func (*InfoRequest) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{13}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{16}
 }
 
 // InfoResponse describes the daemon.
@@ -1546,7 +1965,7 @@ type InfoResponse struct {
 
 func (x *InfoResponse) Reset() {
 	*x = InfoResponse{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[14]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1558,7 +1977,7 @@ func (x *InfoResponse) String() string {
 func (*InfoResponse) ProtoMessage() {}
 
 func (x *InfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[14]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1571,7 +1990,7 @@ func (x *InfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoResponse.ProtoReflect.Descriptor instead.
 func (*InfoResponse) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{14}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *InfoResponse) GetMode() Mode {
@@ -1670,7 +2089,7 @@ type ClassInfo struct {
 
 func (x *ClassInfo) Reset() {
 	*x = ClassInfo{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[15]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1682,7 +2101,7 @@ func (x *ClassInfo) String() string {
 func (*ClassInfo) ProtoMessage() {}
 
 func (x *ClassInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[15]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1695,7 +2114,7 @@ func (x *ClassInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClassInfo.ProtoReflect.Descriptor instead.
 func (*ClassInfo) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{15}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ClassInfo) GetName() string {
@@ -1777,7 +2196,7 @@ type HostStatsRequest struct {
 
 func (x *HostStatsRequest) Reset() {
 	*x = HostStatsRequest{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[16]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1789,7 +2208,7 @@ func (x *HostStatsRequest) String() string {
 func (*HostStatsRequest) ProtoMessage() {}
 
 func (x *HostStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[16]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1802,7 +2221,7 @@ func (x *HostStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostStatsRequest.ProtoReflect.Descriptor instead.
 func (*HostStatsRequest) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{16}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{19}
 }
 
 // HostStatsResponse is what the daemon's clones use on the host, at one
@@ -1836,7 +2255,7 @@ type HostStatsResponse struct {
 
 func (x *HostStatsResponse) Reset() {
 	*x = HostStatsResponse{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[17]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1848,7 +2267,7 @@ func (x *HostStatsResponse) String() string {
 func (*HostStatsResponse) ProtoMessage() {}
 
 func (x *HostStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[17]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1861,7 +2280,7 @@ func (x *HostStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostStatsResponse.ProtoReflect.Descriptor instead.
 func (*HostStatsResponse) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{17}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *HostStatsResponse) GetAt() *timestamppb.Timestamp {
@@ -1920,7 +2339,7 @@ type Count struct {
 
 func (x *Count) Reset() {
 	*x = Count{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[18]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1932,7 +2351,7 @@ func (x *Count) String() string {
 func (*Count) ProtoMessage() {}
 
 func (x *Count) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[18]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1945,7 +2364,7 @@ func (x *Count) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Count.ProtoReflect.Descriptor instead.
 func (*Count) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{18}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Count) GetN() uint32 {
@@ -1988,7 +2407,7 @@ type CloneStats struct {
 
 func (x *CloneStats) Reset() {
 	*x = CloneStats{}
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[19]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2000,7 +2419,7 @@ func (x *CloneStats) String() string {
 func (*CloneStats) ProtoMessage() {}
 
 func (x *CloneStats) ProtoReflect() protoreflect.Message {
-	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[19]
+	mi := &file_sandbox_daemon_v1_sandbox_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2013,7 +2432,7 @@ func (x *CloneStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloneStats.ProtoReflect.Descriptor instead.
 func (*CloneStats) Descriptor() ([]byte, []int) {
-	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{19}
+	return file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CloneStats) GetRunId() string {
@@ -2062,7 +2481,7 @@ var File_sandbox_daemon_v1_sandbox_proto protoreflect.FileDescriptor
 
 const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
-	"\x1fsandbox/daemon/v1/sandbox.proto\x12\x11sandbox.daemon.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x02\n" +
+	"\x1fsandbox/daemon/v1/sandbox.proto\x12\x11sandbox.daemon.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf2\x03\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04argv\x18\x01 \x03(\tR\x04argv\x128\n" +
@@ -2073,21 +2492,38 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"timeout_ms\x18\x04 \x01(\rR\ttimeoutMs\x12(\n" +
 	"\x10max_output_bytes\x18\x05 \x01(\x04R\x0emaxOutputBytes\x12\x14\n" +
 	"\x05stdin\x18\x06 \x01(\fR\x05stdin\x12\x16\n" +
-	"\x06client\x18\a \x01(\tR\x06client\x1a6\n" +
+	"\x06client\x18\a \x01(\tR\x06client\x12=\n" +
+	"\vinput_files\x18\b \x03(\v2\x1c.sandbox.daemon.v1.InputFileR\n" +
+	"inputFiles\x12!\n" +
+	"\foutput_paths\x18\t \x03(\tR\voutputPaths\x121\n" +
+	"\x15max_output_file_bytes\x18\n" +
+	" \x01(\x04R\x12maxOutputFileBytes\x123\n" +
+	"\x16max_output_files_bytes\x18\v \x01(\x04R\x13maxOutputFilesBytes\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xba\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"Y\n" +
+	"\tInputFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\fR\acontent\x12\x1e\n" +
+	"\n" +
+	"executable\x18\x03 \x01(\bR\n" +
+	"executable\"\xee\x01\n" +
 	"\vRunResponse\x126\n" +
 	"\x05state\x18\x01 \x01(\v2\x1e.sandbox.daemon.v1.StateChangeH\x00R\x05state\x12\x18\n" +
 	"\x06stdout\x18\x02 \x01(\fH\x00R\x06stdout\x12\x18\n" +
 	"\x06stderr\x18\x03 \x01(\fH\x00R\x06stderr\x126\n" +
-	"\x06result\x18\x04 \x01(\v2\x1c.sandbox.daemon.v1.RunResultH\x00R\x06resultB\a\n" +
-	"\x05event\"\x9b\x01\n" +
+	"\x06result\x18\x04 \x01(\v2\x1c.sandbox.daemon.v1.RunResultH\x00R\x06result\x122\n" +
+	"\x04file\x18\x05 \x01(\v2\x1c.sandbox.daemon.v1.FileChunkH\x00R\x04fileB\a\n" +
+	"\x05event\"I\n" +
+	"\tFileChunk\x12\x14\n" +
+	"\x05index\x18\x01 \x01(\rR\x05index\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\x9b\x01\n" +
 	"\vStateChange\x121\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1b.sandbox.daemon.v1.RunStateR\x05state\x12*\n" +
 	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x15\n" +
-	"\x06run_id\x18\x04 \x01(\tR\x05runId\"\x89\x03\n" +
+	"\x06run_id\x18\x04 \x01(\tR\x05runId\"\xbe\x03\n" +
 	"\tRunResult\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x124\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2\x1a.sandbox.daemon.v1.OutcomeR\aoutcome\x12\x16\n" +
@@ -2100,7 +2536,19 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\x04mode\x18\t \x01(\x0e2\x17.sandbox.daemon.v1.ModeR\x04mode\x124\n" +
 	"\atimings\x18\n" +
 	" \x01(\v2\x1a.sandbox.daemon.v1.TimingsR\atimings\x12\x14\n" +
-	"\x05error\x18\v \x01(\tR\x05error\"\x89\x03\n" +
+	"\x05error\x18\v \x01(\tR\x05error\x123\n" +
+	"\x05files\x18\f \x03(\v2\x1d.sandbox.daemon.v1.OutputFileR\x05files\"\xf7\x01\n" +
+	"\n" +
+	"OutputFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x125\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1d.sandbox.daemon.v1.FileStatusR\x06status\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12.\n" +
+	"\x13reported_size_bytes\x18\x04 \x01(\x04R\x11reportedSizeBytes\x12\x16\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x16\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail\x12\x1f\n" +
+	"\vagent_error\x18\a \x01(\tR\n" +
+	"agentError\"\xcd\x03\n" +
 	"\aTimings\x12\x1b\n" +
 	"\tqueued_us\x18\x01 \x01(\x04R\bqueuedUs\x12\x1d\n" +
 	"\n" +
@@ -2119,7 +2567,11 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	" \x01(\x04R\x06execUs\x12\x1d\n" +
 	"\n" +
 	"destroy_us\x18\v \x01(\x04R\tdestroyUs\x12\x19\n" +
-	"\btotal_us\x18\f \x01(\x04R\atotalUs\"\x1f\n" +
+	"\btotal_us\x18\f \x01(\x04R\atotalUs\x12 \n" +
+	"\fput_files_us\x18\r \x01(\x04R\n" +
+	"putFilesUs\x12 \n" +
+	"\fget_files_us\x18\x0e \x01(\x04R\n" +
+	"getFilesUs\"\x1f\n" +
 	"\vListRequest\x12\x10\n" +
 	"\x03all\x18\x01 \x01(\bR\x03all\">\n" +
 	"\fListResponse\x12.\n" +
@@ -2209,7 +2661,7 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"jailed_uid\x18\x03 \x01(\rR\tjailedUid\x12\x1b\n" +
 	"\trss_bytes\x18\x04 \x01(\x04R\brssBytes\x12\x1b\n" +
 	"\tpss_bytes\x18\x05 \x01(\x04R\bpssBytes\x12!\n" +
-	"\fmemory_error\x18\x06 \x01(\tR\vmemoryError*\xc6\x01\n" +
+	"\fmemory_error\x18\x06 \x01(\tR\vmemoryError*\x80\x02\n" +
 	"\bRunState\x12\x19\n" +
 	"\x15RUN_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11RUN_STATE_PENDING\x10\x01\x12\x17\n" +
@@ -2218,7 +2670,9 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\x11RUN_STATE_RUNNING\x10\x04\x12\x16\n" +
 	"\x12RUN_STATE_STOPPING\x10\x05\x12\x12\n" +
 	"\x0eRUN_STATE_DONE\x10\x06\x12\x14\n" +
-	"\x10RUN_STATE_FAILED\x10\a*\x7f\n" +
+	"\x10RUN_STATE_FAILED\x10\a\x12\x1b\n" +
+	"\x17RUN_STATE_PUTTING_FILES\x10\b\x12\x1b\n" +
+	"\x17RUN_STATE_GETTING_FILES\x10\t*\x7f\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eOUTCOME_EXITED\x10\x01\x12\x15\n" +
@@ -2228,7 +2682,16 @@ const file_sandbox_daemon_v1_sandbox_proto_rawDesc = "" +
 	"\x04Mode\x12\x14\n" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rMODE_ROOTLESS\x10\x01\x12\x0f\n" +
-	"\vMODE_JAILER\x10\x02*k\n" +
+	"\vMODE_JAILER\x10\x02*\xca\x01\n" +
+	"\n" +
+	"FileStatus\x12\x1b\n" +
+	"\x17FILE_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14FILE_STATUS_RETURNED\x10\x01\x12\x19\n" +
+	"\x15FILE_STATUS_TRUNCATED\x10\x02\x12\x17\n" +
+	"\x13FILE_STATUS_MISSING\x10\x03\x12\x1b\n" +
+	"\x17FILE_STATUS_NOT_REGULAR\x10\x04\x12\x1d\n" +
+	"\x19FILE_STATUS_NOT_COLLECTED\x10\x05\x12\x15\n" +
+	"\x11FILE_STATUS_ERROR\x10\x06*k\n" +
 	"\bHostKind\x12\x19\n" +
 	"\x15HOST_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11HOST_KIND_UNKNOWN\x10\x01\x12\x16\n" +
@@ -2255,80 +2718,88 @@ func file_sandbox_daemon_v1_sandbox_proto_rawDescGZIP() []byte {
 	return file_sandbox_daemon_v1_sandbox_proto_rawDescData
 }
 
-var file_sandbox_daemon_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_sandbox_daemon_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_sandbox_daemon_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_sandbox_daemon_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_sandbox_daemon_v1_sandbox_proto_goTypes = []any{
 	(RunState)(0),                 // 0: sandbox.daemon.v1.RunState
 	(Outcome)(0),                  // 1: sandbox.daemon.v1.Outcome
 	(Mode)(0),                     // 2: sandbox.daemon.v1.Mode
-	(HostKind)(0),                 // 3: sandbox.daemon.v1.HostKind
-	(*RunRequest)(nil),            // 4: sandbox.daemon.v1.RunRequest
-	(*RunResponse)(nil),           // 5: sandbox.daemon.v1.RunResponse
-	(*StateChange)(nil),           // 6: sandbox.daemon.v1.StateChange
-	(*RunResult)(nil),             // 7: sandbox.daemon.v1.RunResult
-	(*Timings)(nil),               // 8: sandbox.daemon.v1.Timings
-	(*ListRequest)(nil),           // 9: sandbox.daemon.v1.ListRequest
-	(*ListResponse)(nil),          // 10: sandbox.daemon.v1.ListResponse
-	(*RunInfo)(nil),               // 11: sandbox.daemon.v1.RunInfo
-	(*LogsRequest)(nil),           // 12: sandbox.daemon.v1.LogsRequest
-	(*LogsResponse)(nil),          // 13: sandbox.daemon.v1.LogsResponse
-	(*OutputChunk)(nil),           // 14: sandbox.daemon.v1.OutputChunk
-	(*GetRequest)(nil),            // 15: sandbox.daemon.v1.GetRequest
-	(*GetResponse)(nil),           // 16: sandbox.daemon.v1.GetResponse
-	(*InfoRequest)(nil),           // 17: sandbox.daemon.v1.InfoRequest
-	(*InfoResponse)(nil),          // 18: sandbox.daemon.v1.InfoResponse
-	(*ClassInfo)(nil),             // 19: sandbox.daemon.v1.ClassInfo
-	(*HostStatsRequest)(nil),      // 20: sandbox.daemon.v1.HostStatsRequest
-	(*HostStatsResponse)(nil),     // 21: sandbox.daemon.v1.HostStatsResponse
-	(*Count)(nil),                 // 22: sandbox.daemon.v1.Count
-	(*CloneStats)(nil),            // 23: sandbox.daemon.v1.CloneStats
-	nil,                           // 24: sandbox.daemon.v1.RunRequest.EnvEntry
-	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
+	(FileStatus)(0),               // 3: sandbox.daemon.v1.FileStatus
+	(HostKind)(0),                 // 4: sandbox.daemon.v1.HostKind
+	(*RunRequest)(nil),            // 5: sandbox.daemon.v1.RunRequest
+	(*InputFile)(nil),             // 6: sandbox.daemon.v1.InputFile
+	(*RunResponse)(nil),           // 7: sandbox.daemon.v1.RunResponse
+	(*FileChunk)(nil),             // 8: sandbox.daemon.v1.FileChunk
+	(*StateChange)(nil),           // 9: sandbox.daemon.v1.StateChange
+	(*RunResult)(nil),             // 10: sandbox.daemon.v1.RunResult
+	(*OutputFile)(nil),            // 11: sandbox.daemon.v1.OutputFile
+	(*Timings)(nil),               // 12: sandbox.daemon.v1.Timings
+	(*ListRequest)(nil),           // 13: sandbox.daemon.v1.ListRequest
+	(*ListResponse)(nil),          // 14: sandbox.daemon.v1.ListResponse
+	(*RunInfo)(nil),               // 15: sandbox.daemon.v1.RunInfo
+	(*LogsRequest)(nil),           // 16: sandbox.daemon.v1.LogsRequest
+	(*LogsResponse)(nil),          // 17: sandbox.daemon.v1.LogsResponse
+	(*OutputChunk)(nil),           // 18: sandbox.daemon.v1.OutputChunk
+	(*GetRequest)(nil),            // 19: sandbox.daemon.v1.GetRequest
+	(*GetResponse)(nil),           // 20: sandbox.daemon.v1.GetResponse
+	(*InfoRequest)(nil),           // 21: sandbox.daemon.v1.InfoRequest
+	(*InfoResponse)(nil),          // 22: sandbox.daemon.v1.InfoResponse
+	(*ClassInfo)(nil),             // 23: sandbox.daemon.v1.ClassInfo
+	(*HostStatsRequest)(nil),      // 24: sandbox.daemon.v1.HostStatsRequest
+	(*HostStatsResponse)(nil),     // 25: sandbox.daemon.v1.HostStatsResponse
+	(*Count)(nil),                 // 26: sandbox.daemon.v1.Count
+	(*CloneStats)(nil),            // 27: sandbox.daemon.v1.CloneStats
+	nil,                           // 28: sandbox.daemon.v1.RunRequest.EnvEntry
+	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
 }
 var file_sandbox_daemon_v1_sandbox_proto_depIdxs = []int32{
-	24, // 0: sandbox.daemon.v1.RunRequest.env:type_name -> sandbox.daemon.v1.RunRequest.EnvEntry
-	6,  // 1: sandbox.daemon.v1.RunResponse.state:type_name -> sandbox.daemon.v1.StateChange
-	7,  // 2: sandbox.daemon.v1.RunResponse.result:type_name -> sandbox.daemon.v1.RunResult
-	0,  // 3: sandbox.daemon.v1.StateChange.state:type_name -> sandbox.daemon.v1.RunState
-	25, // 4: sandbox.daemon.v1.StateChange.at:type_name -> google.protobuf.Timestamp
-	1,  // 5: sandbox.daemon.v1.RunResult.outcome:type_name -> sandbox.daemon.v1.Outcome
-	2,  // 6: sandbox.daemon.v1.RunResult.mode:type_name -> sandbox.daemon.v1.Mode
-	8,  // 7: sandbox.daemon.v1.RunResult.timings:type_name -> sandbox.daemon.v1.Timings
-	11, // 8: sandbox.daemon.v1.ListResponse.runs:type_name -> sandbox.daemon.v1.RunInfo
-	0,  // 9: sandbox.daemon.v1.RunInfo.state:type_name -> sandbox.daemon.v1.RunState
-	2,  // 10: sandbox.daemon.v1.RunInfo.mode:type_name -> sandbox.daemon.v1.Mode
-	25, // 11: sandbox.daemon.v1.RunInfo.created_at:type_name -> google.protobuf.Timestamp
-	6,  // 12: sandbox.daemon.v1.RunInfo.transitions:type_name -> sandbox.daemon.v1.StateChange
-	7,  // 13: sandbox.daemon.v1.RunInfo.result:type_name -> sandbox.daemon.v1.RunResult
-	14, // 14: sandbox.daemon.v1.LogsResponse.chunks:type_name -> sandbox.daemon.v1.OutputChunk
-	11, // 15: sandbox.daemon.v1.GetResponse.run:type_name -> sandbox.daemon.v1.RunInfo
-	2,  // 16: sandbox.daemon.v1.InfoResponse.mode:type_name -> sandbox.daemon.v1.Mode
-	19, // 17: sandbox.daemon.v1.InfoResponse.classes:type_name -> sandbox.daemon.v1.ClassInfo
-	3,  // 18: sandbox.daemon.v1.InfoResponse.host_kind:type_name -> sandbox.daemon.v1.HostKind
-	25, // 19: sandbox.daemon.v1.ClassInfo.snapshot_created_at:type_name -> google.protobuf.Timestamp
-	25, // 20: sandbox.daemon.v1.HostStatsResponse.at:type_name -> google.protobuf.Timestamp
-	23, // 21: sandbox.daemon.v1.HostStatsResponse.clones:type_name -> sandbox.daemon.v1.CloneStats
-	22, // 22: sandbox.daemon.v1.HostStatsResponse.firecracker_processes:type_name -> sandbox.daemon.v1.Count
-	22, // 23: sandbox.daemon.v1.HostStatsResponse.run_dirs:type_name -> sandbox.daemon.v1.Count
-	22, // 24: sandbox.daemon.v1.HostStatsResponse.jail_dirs:type_name -> sandbox.daemon.v1.Count
-	22, // 25: sandbox.daemon.v1.HostStatsResponse.cgroups:type_name -> sandbox.daemon.v1.Count
-	4,  // 26: sandbox.daemon.v1.SandboxService.Run:input_type -> sandbox.daemon.v1.RunRequest
-	9,  // 27: sandbox.daemon.v1.SandboxService.List:input_type -> sandbox.daemon.v1.ListRequest
-	12, // 28: sandbox.daemon.v1.SandboxService.Logs:input_type -> sandbox.daemon.v1.LogsRequest
-	15, // 29: sandbox.daemon.v1.SandboxService.Get:input_type -> sandbox.daemon.v1.GetRequest
-	17, // 30: sandbox.daemon.v1.SandboxService.Info:input_type -> sandbox.daemon.v1.InfoRequest
-	20, // 31: sandbox.daemon.v1.SandboxService.HostStats:input_type -> sandbox.daemon.v1.HostStatsRequest
-	5,  // 32: sandbox.daemon.v1.SandboxService.Run:output_type -> sandbox.daemon.v1.RunResponse
-	10, // 33: sandbox.daemon.v1.SandboxService.List:output_type -> sandbox.daemon.v1.ListResponse
-	13, // 34: sandbox.daemon.v1.SandboxService.Logs:output_type -> sandbox.daemon.v1.LogsResponse
-	16, // 35: sandbox.daemon.v1.SandboxService.Get:output_type -> sandbox.daemon.v1.GetResponse
-	18, // 36: sandbox.daemon.v1.SandboxService.Info:output_type -> sandbox.daemon.v1.InfoResponse
-	21, // 37: sandbox.daemon.v1.SandboxService.HostStats:output_type -> sandbox.daemon.v1.HostStatsResponse
-	32, // [32:38] is the sub-list for method output_type
-	26, // [26:32] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	28, // 0: sandbox.daemon.v1.RunRequest.env:type_name -> sandbox.daemon.v1.RunRequest.EnvEntry
+	6,  // 1: sandbox.daemon.v1.RunRequest.input_files:type_name -> sandbox.daemon.v1.InputFile
+	9,  // 2: sandbox.daemon.v1.RunResponse.state:type_name -> sandbox.daemon.v1.StateChange
+	10, // 3: sandbox.daemon.v1.RunResponse.result:type_name -> sandbox.daemon.v1.RunResult
+	8,  // 4: sandbox.daemon.v1.RunResponse.file:type_name -> sandbox.daemon.v1.FileChunk
+	0,  // 5: sandbox.daemon.v1.StateChange.state:type_name -> sandbox.daemon.v1.RunState
+	29, // 6: sandbox.daemon.v1.StateChange.at:type_name -> google.protobuf.Timestamp
+	1,  // 7: sandbox.daemon.v1.RunResult.outcome:type_name -> sandbox.daemon.v1.Outcome
+	2,  // 8: sandbox.daemon.v1.RunResult.mode:type_name -> sandbox.daemon.v1.Mode
+	12, // 9: sandbox.daemon.v1.RunResult.timings:type_name -> sandbox.daemon.v1.Timings
+	11, // 10: sandbox.daemon.v1.RunResult.files:type_name -> sandbox.daemon.v1.OutputFile
+	3,  // 11: sandbox.daemon.v1.OutputFile.status:type_name -> sandbox.daemon.v1.FileStatus
+	15, // 12: sandbox.daemon.v1.ListResponse.runs:type_name -> sandbox.daemon.v1.RunInfo
+	0,  // 13: sandbox.daemon.v1.RunInfo.state:type_name -> sandbox.daemon.v1.RunState
+	2,  // 14: sandbox.daemon.v1.RunInfo.mode:type_name -> sandbox.daemon.v1.Mode
+	29, // 15: sandbox.daemon.v1.RunInfo.created_at:type_name -> google.protobuf.Timestamp
+	9,  // 16: sandbox.daemon.v1.RunInfo.transitions:type_name -> sandbox.daemon.v1.StateChange
+	10, // 17: sandbox.daemon.v1.RunInfo.result:type_name -> sandbox.daemon.v1.RunResult
+	18, // 18: sandbox.daemon.v1.LogsResponse.chunks:type_name -> sandbox.daemon.v1.OutputChunk
+	15, // 19: sandbox.daemon.v1.GetResponse.run:type_name -> sandbox.daemon.v1.RunInfo
+	2,  // 20: sandbox.daemon.v1.InfoResponse.mode:type_name -> sandbox.daemon.v1.Mode
+	23, // 21: sandbox.daemon.v1.InfoResponse.classes:type_name -> sandbox.daemon.v1.ClassInfo
+	4,  // 22: sandbox.daemon.v1.InfoResponse.host_kind:type_name -> sandbox.daemon.v1.HostKind
+	29, // 23: sandbox.daemon.v1.ClassInfo.snapshot_created_at:type_name -> google.protobuf.Timestamp
+	29, // 24: sandbox.daemon.v1.HostStatsResponse.at:type_name -> google.protobuf.Timestamp
+	27, // 25: sandbox.daemon.v1.HostStatsResponse.clones:type_name -> sandbox.daemon.v1.CloneStats
+	26, // 26: sandbox.daemon.v1.HostStatsResponse.firecracker_processes:type_name -> sandbox.daemon.v1.Count
+	26, // 27: sandbox.daemon.v1.HostStatsResponse.run_dirs:type_name -> sandbox.daemon.v1.Count
+	26, // 28: sandbox.daemon.v1.HostStatsResponse.jail_dirs:type_name -> sandbox.daemon.v1.Count
+	26, // 29: sandbox.daemon.v1.HostStatsResponse.cgroups:type_name -> sandbox.daemon.v1.Count
+	5,  // 30: sandbox.daemon.v1.SandboxService.Run:input_type -> sandbox.daemon.v1.RunRequest
+	13, // 31: sandbox.daemon.v1.SandboxService.List:input_type -> sandbox.daemon.v1.ListRequest
+	16, // 32: sandbox.daemon.v1.SandboxService.Logs:input_type -> sandbox.daemon.v1.LogsRequest
+	19, // 33: sandbox.daemon.v1.SandboxService.Get:input_type -> sandbox.daemon.v1.GetRequest
+	21, // 34: sandbox.daemon.v1.SandboxService.Info:input_type -> sandbox.daemon.v1.InfoRequest
+	24, // 35: sandbox.daemon.v1.SandboxService.HostStats:input_type -> sandbox.daemon.v1.HostStatsRequest
+	7,  // 36: sandbox.daemon.v1.SandboxService.Run:output_type -> sandbox.daemon.v1.RunResponse
+	14, // 37: sandbox.daemon.v1.SandboxService.List:output_type -> sandbox.daemon.v1.ListResponse
+	17, // 38: sandbox.daemon.v1.SandboxService.Logs:output_type -> sandbox.daemon.v1.LogsResponse
+	20, // 39: sandbox.daemon.v1.SandboxService.Get:output_type -> sandbox.daemon.v1.GetResponse
+	22, // 40: sandbox.daemon.v1.SandboxService.Info:output_type -> sandbox.daemon.v1.InfoResponse
+	25, // 41: sandbox.daemon.v1.SandboxService.HostStats:output_type -> sandbox.daemon.v1.HostStatsResponse
+	36, // [36:42] is the sub-list for method output_type
+	30, // [30:36] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_sandbox_daemon_v1_sandbox_proto_init() }
@@ -2336,13 +2807,14 @@ func file_sandbox_daemon_v1_sandbox_proto_init() {
 	if File_sandbox_daemon_v1_sandbox_proto != nil {
 		return
 	}
-	file_sandbox_daemon_v1_sandbox_proto_msgTypes[1].OneofWrappers = []any{
+	file_sandbox_daemon_v1_sandbox_proto_msgTypes[2].OneofWrappers = []any{
 		(*RunResponse_State)(nil),
 		(*RunResponse_Stdout)(nil),
 		(*RunResponse_Stderr)(nil),
 		(*RunResponse_Result)(nil),
+		(*RunResponse_File)(nil),
 	}
-	file_sandbox_daemon_v1_sandbox_proto_msgTypes[10].OneofWrappers = []any{
+	file_sandbox_daemon_v1_sandbox_proto_msgTypes[13].OneofWrappers = []any{
 		(*OutputChunk_Stdout)(nil),
 		(*OutputChunk_Stderr)(nil),
 	}
@@ -2351,8 +2823,8 @@ func file_sandbox_daemon_v1_sandbox_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sandbox_daemon_v1_sandbox_proto_rawDesc), len(file_sandbox_daemon_v1_sandbox_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   21,
+			NumEnums:      5,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

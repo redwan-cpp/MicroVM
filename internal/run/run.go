@@ -2,8 +2,12 @@
 // run may be in, which steps between them are allowed, when each step
 // happened, and how the host judges the way a run ended.
 //
-//	PENDING → RESTORING → MOUNTING → RUNNING → STOPPING → DONE
-//	   └──────────┴───────────┴──────────┴──────────┴────→ FAILED
+//	PENDING → RESTORING → MOUNTING → [PUTTING_FILES] → RUNNING → [GETTING_FILES] → STOPPING → DONE
+//	   └──────────┴───────────┴──────────────┴──────────────┴─────────────┴───────────────┴────→ FAILED
+//
+// PUTTING_FILES and GETTING_FILES are steps a run may skip: only a run
+// with input files writes them, and only one with output paths whose
+// command exited reads them back.
 //
 // A run only moves forward. From any state before the end it may go to
 // STOPPING (something went wrong, or the caller went away) or straight to
@@ -46,6 +50,13 @@ const (
 	Done
 	// Failed means the run could not be carried out.
 	Failed
+	// PuttingFiles means the input files are being written under /work,
+	// between Mounting and Running. (Added after Failed, so the numbers
+	// of the others did not change; the order of a run is in next.)
+	PuttingFiles
+	// GettingFiles means the output files are being read back, between
+	// Running and Stopping.
+	GettingFiles
 )
 
 var stateNames = map[State]string{
@@ -56,6 +67,9 @@ var stateNames = map[State]string{
 	Stopping:  "STOPPING",
 	Done:      "DONE",
 	Failed:    "FAILED",
+
+	PuttingFiles: "PUTTING_FILES",
+	GettingFiles: "GETTING_FILES",
 }
 
 // String returns the state's name in capitals, for example "PENDING", as
@@ -74,9 +88,12 @@ func (s State) Terminal() bool { return s == Done || s == Failed }
 var next = map[State][]State{
 	Pending:   {Restoring, Stopping, Failed},
 	Restoring: {Mounting, Stopping, Failed},
-	Mounting:  {Running, Stopping, Failed},
-	Running:   {Stopping, Failed},
+	Mounting:  {PuttingFiles, Running, Stopping, Failed},
+	Running:   {GettingFiles, Stopping, Failed},
 	Stopping:  {Done, Failed},
+
+	PuttingFiles: {Running, Stopping, Failed},
+	GettingFiles: {Stopping, Failed},
 }
 
 // Allowed reports whether a run may go from one state straight to the
