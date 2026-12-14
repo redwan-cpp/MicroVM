@@ -27,13 +27,17 @@ func TestSchemaIsValidJSONAndMatchesTheLimits(t *testing.T) {
 			Minimum   *int     `json:"minimum"`
 			Maximum   *int     `json:"maximum"`
 			Enum      []string `json:"enum"`
+			MaxItems  *int     `json:"maxItems"`
 		}
 	}
 	if err := json.Unmarshal(InputSchema, &s); err != nil {
 		t.Fatal(err)
 	}
 	p := s.Properties
-	if s.Type != "object" || s.Additional || len(p) != 4 || *p["command"].MaxLength != MaxCommand || *p["stdin"].MaxLength != MaxStdin ||
+	if *p["files"].MaxItems != MaxFiles || *p["outputs"].MaxItems != MaxOutputs {
+		t.Errorf("files and outputs: %+v, %+v", p["files"], p["outputs"])
+	}
+	if s.Type != "object" || s.Additional || len(p) != 6 || *p["command"].MaxLength != MaxCommand || *p["stdin"].MaxLength != MaxStdin ||
 		*p["timeout_seconds"].Minimum != 1 || *p["timeout_seconds"].Maximum != MaxTimeoutSeconds ||
 		strings.Join(p["size_class"].Enum, ",") != strings.Join(classes, ",") {
 		t.Errorf("schema %+v", s)

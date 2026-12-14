@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/redwan-cpp/MicroVM/internal/agent"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 )
 
@@ -77,16 +78,73 @@ type Request struct {
 	// 0 means its default (1 MiB). At the cap the command is stopped
 	// (OUTPUT_TRUNCATED).
 	MaxOutputBytes uint64
+
+	// Files are written under /work before the command (the daemon's
+	// RunRequest.input_files and its limits: at most 16, 128 KiB each,
+	// 512 KiB in all, and with Stdin at most 960 KiB).
+	Files []File
+	// Outputs are read back from /work after the command, if it exited
+	// (RunRequest.output_paths, at most 16).
+	Outputs []string
+	// MaxFileBytes and MaxFilesBytes cap each returned file and all of
+	// them; 0 means the daemon's defaults (1 MiB and 4 MiB, also the
+	// maximum).
+	MaxFileBytes, MaxFilesBytes uint64
+}
+
+// File is one input file.
+type File struct {
+	// Path is relative to /work, for example "data/in.csv".
+	Path string
+	// Content is its bytes.
+	Content []byte
+	// Executable makes it mode 0755 instead of 0644.
+	Executable bool
+}
+
+// The statuses of an output path (FileStatus in the daemon API). All
+// but NotCollected are reported by the guest: untrusted.
+const (
+	FileReturned     = "RETURNED"
+	FileTruncated    = "TRUNCATED"
+	FileMissing      = "MISSING"
+	FileNotRegular   = "NOT_REGULAR"
+	FileNotCollected = "NOT_COLLECTED"
+	FileError        = "ERROR"
+)
+
+// OutputFile is what became of one output path.
+type OutputFile struct {
+	// Path is the requested path (this Request's copy).
+	Path string
+	// Status is one of the File* statuses.
+	Status string
+	// Size is how many bytes came back; ReportedSize the file's size as
+	// the guest claims it (for RETURNED and TRUNCATED).
+	Size, ReportedSize uint64
+	// SHA256 is the daemon's hex SHA-256 of the bytes it passed on.
+	SHA256 string
+	// Detail is the daemon's reason for NOT_COLLECTED and ERROR; it may
+	// quote the guest, so clean it before showing it.
+	Detail string
+	// AgentError is what the guest's agent said about an ERROR:
+	// untrusted text.
+	AgentError string
+	// Data is the file's bytes, for RETURNED and TRUNCATED only (not
+	// cleaned: they are the guest's).
+	Data []byte
 }
 
 // Timings are the phases of a run that matter to its reader, measured by
 // the daemon on the host.
 type Timings struct {
-	Queued  time.Duration // waiting for a free slot
-	Restore time.Duration // a fresh clone from the snapshot
-	Exec    time.Duration // the command itself
-	Destroy time.Duration // destroying the clone
-	Total   time.Duration // from the request's arrival to the end
+	Queued   time.Duration // waiting for a free slot
+	Restore  time.Duration // a fresh clone from the snapshot
+	PutFiles time.Duration // writing the input files
+	Exec     time.Duration // the command itself
+	GetFiles time.Duration // reading the output files back
+	Destroy  time.Duration // destroying the clone
+	Total    time.Duration // from the request's arrival to the end
 }
 
 // Result is how one run ended, as the daemon judged it, with the start of
@@ -118,6 +176,9 @@ type Result struct {
 	// StdoutBytes and StderrBytes are how many bytes of each arrived in
 	// all; more than len(Stdout) means Stdout was cut.
 	StdoutBytes, StderrBytes uint64
+
+	// Files has one entry per Request.Outputs, in that order.
+	Files []OutputFile
 }
 
 // StdoutCut reports whether Stdout holds less than the command wrote.
@@ -154,8 +215,11 @@ type Error struct {
 
 func (e *Error) Error() string {
 	msg := e.Err.Error()
-	if st, ok := status.FromError(e.Err); ok {
+	if st, ok := Status(e.Err); ok {
 		msg = fmt.Sprintf("%s (%s)", st.Message(), st.Code())
+		if cause := causeOf(e.Err); cause != "" {
+			msg = cause + ": " + msg
+		}
 	}
 	if e.RunID != "" {
 		return fmt.Sprintf("sandboxrun: run %s: %s", e.RunID, msg)
@@ -165,6 +229,36 @@ func (e *Error) Error() string {
 
 // Unwrap returns the underlying error (a gRPC status, or a context error).
 func (e *Error) Unwrap() error { return e.Err }
+
+// Status finds the gRPC status in err, however deeply it is wrapped. It
+// differs from status.FromError, which for a wrapped status returns one
+// whose message is the whole wrapped text (so a prefix test on it fails,
+// and the text can carry what was wrapped around it).
+func Status(err error) (*status.Status, bool) {
+	var se interface{ GRPCStatus() *status.Status }
+	if errors.As(err, &se) {
+		if st := se.GRPCStatus(); st != nil {
+			return st, true
+		}
+	}
+	return nil, false
+}
+
+// causeError marks the reason Run's context ended, wrapped around the
+// stream's error.
+type causeError struct{ cause, err error }
+
+func (c *causeError) Error() string   { return fmt.Sprintf("%v (%v)", c.cause, c.err) }
+func (c *causeError) Unwrap() []error { return []error{c.cause, c.err} }
+
+// causeOf is the context's cause that Run wrapped around err, or "".
+func causeOf(err error) string {
+	var c *causeError
+	if errors.As(err, &c) {
+		return c.cause.Error()
+	}
+	return ""
+}
 
 // Run runs req in a fresh clone and waits for its result. A command that
 // exits non-zero, times out or fills its output cap is a normal Result,
@@ -193,17 +287,32 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Result, error) {
 	if timeoutMS > math.MaxUint32 || timeoutMS < 0 {
 		return nil, &Error{Err: fmt.Errorf("timeout %v is out of range", req.Timeout)}
 	}
-	stream, err := r.Client.Run(ctx, &daemonv1.RunRequest{
-		Argv:           req.Argv,
-		Stdin:          req.Stdin,
-		SizeClass:      req.SizeClass,
-		TimeoutMs:      uint32(timeoutMS),
-		MaxOutputBytes: req.MaxOutputBytes,
-		Client:         r.Label,
-	})
+	perFile, allFiles, err := agent.OutputLimits(req.MaxFileBytes, req.MaxFilesBytes)
 	if err != nil {
 		return nil, &Error{Err: err}
 	}
+	rr := &daemonv1.RunRequest{
+		Argv:                req.Argv,
+		Stdin:               req.Stdin,
+		SizeClass:           req.SizeClass,
+		TimeoutMs:           uint32(timeoutMS),
+		MaxOutputBytes:      req.MaxOutputBytes,
+		Client:              r.Label,
+		OutputPaths:         req.Outputs,
+		MaxOutputFileBytes:  req.MaxFileBytes,
+		MaxOutputFilesBytes: req.MaxFilesBytes,
+	}
+	for _, f := range req.Files {
+		rr.InputFiles = append(rr.InputFiles, &daemonv1.InputFile{Path: f.Path, Content: f.Content, Executable: f.Executable})
+	}
+	stream, err := r.Client.Run(ctx, rr)
+	if err != nil {
+		return nil, &Error{Err: err}
+	}
+	// The returned files' bytes, by index, kept within the caps asked
+	// for (the daemon enforces them; this keeps a Result bounded anyway).
+	data := make([][]byte, len(req.Outputs))
+	allLeft := allFiles
 	capacity := r.StreamCap
 	if capacity <= 0 {
 		capacity = DefaultStreamCap
@@ -216,7 +325,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Result, error) {
 		}
 		if err != nil {
 			if cause := context.Cause(ctx); cause != nil {
-				err = fmt.Errorf("%w (%w)", cause, err)
+				err = &causeError{cause: cause, err: err}
 			}
 			return nil, &Error{RunID: res.RunID, Err: err}
 		}
@@ -231,8 +340,18 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Result, error) {
 		case *daemonv1.RunResponse_Stderr:
 			res.Stderr = keep(res.Stderr, ev.Stderr, capacity)
 			res.StderrBytes += uint64(len(ev.Stderr))
+		case *daemonv1.RunResponse_File:
+			i := int(ev.File.GetIndex())
+			if i < len(data) {
+				room := min(perFile-uint64(len(data[i])), allLeft)
+				p := ev.File.GetData()
+				p = p[:min(uint64(len(p)), room)]
+				data[i] = append(data[i], p...)
+				allLeft -= uint64(len(p))
+			}
 		case *daemonv1.RunResponse_Result:
 			fill(res, ev.Result)
+			fillFiles(res, req.Outputs, ev.Result.GetFiles(), data)
 			return res, nil
 		}
 	}
@@ -261,11 +380,36 @@ func fill(res *Result, r *daemonv1.RunResult) {
 	res.Error = r.GetError()
 	t := r.GetTimings()
 	res.Timings = Timings{
-		Queued:  micros(t.GetQueuedUs()),
-		Restore: micros(t.GetRestoreUs()),
-		Exec:    micros(t.GetExecUs()),
-		Destroy: micros(t.GetDestroyUs()),
-		Total:   micros(t.GetTotalUs()),
+		Queued:   micros(t.GetQueuedUs()),
+		Restore:  micros(t.GetRestoreUs()),
+		PutFiles: micros(t.GetPutFilesUs()),
+		Exec:     micros(t.GetExecUs()),
+		GetFiles: micros(t.GetGetFilesUs()),
+		Destroy:  micros(t.GetDestroyUs()),
+		Total:    micros(t.GetTotalUs()),
+	}
+}
+
+// fillFiles puts the daemon's per-path statuses into res, with the bytes
+// that came for each path that was RETURNED or TRUNCATED.
+func fillFiles(res *Result, outputs []string, files []*daemonv1.OutputFile, data [][]byte) {
+	for i, p := range outputs {
+		f := OutputFile{Path: p, Status: FileError, Detail: "the daemon gave no status for it"}
+		if i < len(files) {
+			g := files[i]
+			f = OutputFile{
+				Path: p, Status: strings.TrimPrefix(g.GetStatus().String(), "FILE_STATUS_"),
+				Size: g.GetSizeBytes(), ReportedSize: g.GetReportedSizeBytes(), SHA256: g.GetSha256(),
+				Detail: g.GetDetail(), AgentError: g.GetAgentError(),
+			}
+			if f.Status == FileReturned || f.Status == FileTruncated {
+				f.Data = data[i]
+				if f.Data == nil {
+					f.Data = []byte{}
+				}
+			}
+		}
+		res.Files = append(res.Files, f)
 	}
 }
 

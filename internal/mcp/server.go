@@ -40,8 +40,11 @@ import (
 )
 
 const (
-	// MaxMessage is the largest message read from stdin.
-	MaxMessage = 1 << 20
+	// MaxMessage is the largest message read from stdin: the largest
+	// sandbox_run input (agenttool.MaxInput, every long field at the
+	// worst JSON escaping, about 3.8 MiB) plus 64 KiB for the JSON-RPC
+	// envelope around it. A longer line is skipped unread.
+	MaxMessage = agenttool.MaxInput + 64<<10
 	// MaxInFlight is how many tools/call requests may run at once.
 	MaxInFlight = 2
 	// DrainTimeout bounds the wait for cancelled runs at the end of stdin.

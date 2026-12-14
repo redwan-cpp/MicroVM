@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/redwan-cpp/MicroVM/internal/agenttool"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 	"github.com/redwan-cpp/MicroVM/internal/sandboxrun"
 )
@@ -551,5 +552,23 @@ func TestAnUnreachableDaemonIsSaidPlainly(t *testing.T) {
 	// (written before each response, so they are there by now).
 	if log := s.stderr.String(); strings.Count(log, sock) < 2 {
 		t.Errorf("the server's log lacks the raw errors with the socket path:\n%s", log)
+	}
+}
+
+// TestTheLargestValidInputPassesTheLineLimit: a tools/call carrying the
+// largest valid sandbox_run input, written the longest way JSON allows,
+// is read as one line, parsed and run, not skipped as too long.
+func TestTheLargestValidInputPassesTheLineLimit(t *testing.T) {
+	s := newSession(t, true)
+	s.initialize(LatestVersion)
+	params := `{"name":"sandbox_run","arguments":` + string(agenttool.MaximalInput()) + `}`
+	line := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":` + params + `}`
+	if len(line) > MaxMessage {
+		t.Fatalf("the line is %d bytes; MaxMessage is %d", len(line), MaxMessage)
+	}
+	s.write(line)
+	c := parseCall(t, s.next())
+	if c.IsError || !strings.HasPrefix(c.Content[0].Text, "sandbox_run: EXITED") {
+		t.Errorf("the largest valid input: %+v", c)
 	}
 }
