@@ -45,8 +45,10 @@ const (
 	FileStatus_FILE_STATUS_OK FileStatus = 1
 	// FILE_STATUS_MISSING: nothing is there.
 	FileStatus_FILE_STATUS_MISSING FileStatus = 2
-	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, a
-	// device, a socket, or something on another file system: not read.
+	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, or
+	// something on another file system: not read. Any other special file
+	// (a device node, a UNIX socket) cannot be opened and comes back as
+	// FILE_STATUS_ERROR with the open error.
 	FileStatus_FILE_STATUS_NOT_REGULAR FileStatus = 3
 	// FILE_STATUS_ERROR: it could not be read; error says why.
 	FileStatus_FILE_STATUS_ERROR FileStatus = 4

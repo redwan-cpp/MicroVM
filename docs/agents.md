@@ -42,7 +42,7 @@ Two optional inputs of `sandbox_run` ([ADR-0010](adr/0010-files-into-and-out-of-
 
 - **`files`**: text files written under `/work` before the command starts: `[{"path": "data/sales.csv", "content": "...", "executable": false}]`. At most 16 files, 128 KiB each, 512 KiB in all. A path is relative to `/work`, made of letters, digits, `.`, `_`, `-` and `/` (no `..`, no leading `/`, at most 200 bytes and 6 levels); folders are made as needed; `"executable": true` gives mode 0755.
 - **`outputs`**: up to 8 paths under `/work` to read back **after the command exits**. Each comes back in the result after stdout and stderr: a header with its status, and for a text file its content between the same random-tag markers as program output, cleaned, the first 16 KiB of it (24 KiB for all files together). A file that is not UTF-8 text comes back as its size and SHA-256. If the command timed out or filled its output cap, nothing is read back, and the result says so.
-- **Statuses**: RETURNED, TRUNCATED (more than fits), MISSING, NOT_REGULAR (a folder, a link, a FIFO, ...), NOT_COLLECTED (with the host's reason) and ERROR. All but NOT_COLLECTED are **reported by the guest**, and the result says so: code running as root in the VM can make a file look missing, or return any bytes as any file.
+- **Statuses**: RETURNED, TRUNCATED (more than fits), MISSING, NOT_REGULAR (a folder, a symbolic link or a FIFO; a device node or a UNIX socket cannot be opened and comes back as ERROR), NOT_COLLECTED (with the host's reason) and ERROR. All but NOT_COLLECTED are **reported by the guest**, and the result says so: code running as root in the VM can make a file look missing, or return any bytes as any file.
 - The whole result stays within **64 KiB**. Claude Code's documentation sets a default limit of 25,000 tokens per MCP tool result (`MAX_MCP_OUTPUT_TOKENS`) and shows a warning above 10,000; 64 KiB of ordinary text stays below the limit, but text that tokenizes badly (random characters, base64) may not. If a result is over the limit, Claude Code saves it to a file in the session's `tool-results` folder and gives the model the file's path instead. To raise the limit, start Claude Code with, for example, `MAX_MCP_OUTPUT_TOKENS=50000 claude`; better, ask the agent to write smaller reports (a summary in `report.json`, details only when asked).
 - Every input file's size and SHA-256, and every output path's status, size and SHA-256, go into the audit record (`files_in`, `files_out`); contents never do. The returned bytes reach only the caller: not `sandboxctl logs`, not the daemon's memory of the run.
 - From the command line: `sandboxctl run --put LOCAL[:REMOTE] --get REMOTE[:LOCAL] -- CMD` (repeatable; `--get` never replaces a local file unless `--force`, and never writes through a link).
@@ -64,7 +64,7 @@ The agent calls `sandbox_run` with its script and the data as files, and names t
 }
 ```
 
-The result (this exact call runs in `make e2e`; the run ID, the timings and the random tag differ):
+The result (a variant of this call, with an extra output path, runs in `make e2e`; the run ID, the timings and the random tag differ):
 
 ```
 sandbox_run: EXITED, exit code 0 · run r-828e09da7f5f34a4 · rootless mode · restore 15.5 ms, exec 53.4 ms, total 140.8 ms (host-measured)

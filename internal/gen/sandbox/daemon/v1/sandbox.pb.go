@@ -263,8 +263,9 @@ const (
 	FileStatus_FILE_STATUS_TRUNCATED FileStatus = 2
 	// FILE_STATUS_MISSING: there is nothing at that path.
 	FileStatus_FILE_STATUS_MISSING FileStatus = 3
-	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, a
-	// device or a socket; not read.
+	// FILE_STATUS_NOT_REGULAR: a folder, a symbolic link or a FIFO; not
+	// read. Any other special file (a device node, a UNIX socket) cannot
+	// be opened and comes back as FILE_STATUS_ERROR with the open error.
 	FileStatus_FILE_STATUS_NOT_REGULAR FileStatus = 4
 	// FILE_STATUS_NOT_COLLECTED: the host did not read it back, because
 	// the command did not exit by itself (it timed out, filled its output

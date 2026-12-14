@@ -20,7 +20,7 @@ PENDING → RESTORING → MOUNTING → PUTTING_FILES → RUNNING → GETTING_FIL
 ```
 
 - **PUTTING_FILES.** After `/work` is mounted, the host sends one message with every input file: at most 16 files, 128 KiB each, 512 KiB in all. The agent writes each one as a **new** file under `/work`, never over an existing one and never through a symbolic link. If anything fails, the run fails and the command never starts.
-- **GETTING_FILES.** Only if the command **exited by itself**. The host names the paths it wants (at most 16), and the agent answers each in order: a short header (found, missing, not a regular file, error) and then the bytes, in pieces of at most 32 KiB. The host checks every piece: the right path, in the right order, never more bytes than it allows (1 MiB per file, 4 MiB in all). If the command timed out, nothing is read back, and the result says why.
+- **GETTING_FILES.** Only if the command **exited by itself**. The host names the paths it wants (at most 16), and the agent answers each in order: a short header (found; missing; not a regular file, for a folder, a link or a FIFO; or an error, also for a device node or a socket, which cannot be opened) and then the bytes, in pieces of at most 32 KiB. The host checks every piece: the right path, in the right order, never more bytes than it allows (1 MiB per file, 4 MiB in all). If the command timed out, nothing is read back, and the result says why.
 
 Three rules make the hatch safe:
 

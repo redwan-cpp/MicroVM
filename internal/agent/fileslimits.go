@@ -23,8 +23,12 @@ const (
 
 	// MaxRunInput is the most bytes of stdin and input files together in
 	// one run request. A RunRequest is one message of at most 1 MiB
-	// (daemon.MaxRecvMsgSize), so 64 KiB are left for argv, env, the
-	// paths and the message's framing; see TestRunInputBudget.
+	// (daemon.MaxRecvMsgSize); the rest of it holds argv, env, the paths
+	// and the framing. Nothing caps argv and env on their own: with the
+	// longest names and 16 output paths about 57 KiB remain, and a request
+	// past 1 MiB is refused by gRPC (ResourceExhausted) before the daemon
+	// reads it. TestRunInputBudget checks the largest files and stdin, the
+	// longest names, a small argv and one environment variable fit.
 	MaxRunInput = MaxStdin // 960 KiB
 
 	// MaxOutputPaths is the most paths one run may collect.

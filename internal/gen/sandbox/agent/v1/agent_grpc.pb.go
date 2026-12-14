@@ -80,9 +80,10 @@ type AgentServiceClient interface {
 	// asked for. For each path it sends exactly one header and then, if
 	// the file was read, its bytes in chunks of at most 32 KiB. Only
 	// regular files on the scratch disk itself are read (not through a
-	// symbolic link, not on a file system mounted inside /work), and a FIFO
-	// or device is reported, never opened for reading in a way that could
-	// block. The host checks everything it receives (docs/threat-model.md).
+	// symbolic link, not on a file system mounted inside /work). A FIFO is
+	// opened without blocking and reported, never read; a device node or a
+	// socket cannot be opened (/work is nodev) and comes back as an error.
+	// The host checks everything it receives (docs/threat-model.md).
 	GetFiles(ctx context.Context, in *GetFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetFilesResponse], error)
 }
 
@@ -220,9 +221,10 @@ type AgentServiceServer interface {
 	// asked for. For each path it sends exactly one header and then, if
 	// the file was read, its bytes in chunks of at most 32 KiB. Only
 	// regular files on the scratch disk itself are read (not through a
-	// symbolic link, not on a file system mounted inside /work), and a FIFO
-	// or device is reported, never opened for reading in a way that could
-	// block. The host checks everything it receives (docs/threat-model.md).
+	// symbolic link, not on a file system mounted inside /work). A FIFO is
+	// opened without blocking and reported, never read; a device node or a
+	// socket cannot be opened (/work is nodev) and comes back as an error.
+	// The host checks everything it receives (docs/threat-model.md).
 	GetFiles(*GetFilesRequest, grpc.ServerStreamingServer[GetFilesResponse]) error
 	mustEmbedUnimplementedAgentServiceServer()
 }

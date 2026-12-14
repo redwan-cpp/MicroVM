@@ -39,7 +39,9 @@ const (
 	FileTruncated
 	// FileMissing: nothing is at that path.
 	FileMissing
-	// FileNotRegular: a folder, a link, a FIFO, a device or a socket.
+	// FileNotRegular: a folder, a symbolic link or a FIFO. Any other
+	// special file (a device node, a UNIX socket) cannot be opened and
+	// comes back as FileError with the open error.
 	FileNotRegular
 	// FileNotCollected: the host did not ask for it (Detail says why;
 	// sandboxd uses it when the command did not exit by itself).

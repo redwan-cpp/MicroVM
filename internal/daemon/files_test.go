@@ -94,6 +94,7 @@ func TestRunInputBudget(t *testing.T) {
 	if n := proto.Size(req); n > MaxRecvMsgSize {
 		t.Fatalf("the largest valid request is %d bytes, over the %d-byte message limit", n, MaxRecvMsgSize)
 	}
+	t.Logf("the largest valid files and stdin leave %d bytes of the message for a longer argv and env", MaxRecvMsgSize-proto.Size(req))
 	h := newHarness(t, 1, 1)
 	got, err := runToEnd(t, h.client, req)
 	if err != nil || got.result.GetOutcome() != daemonv1.Outcome_OUTCOME_EXITED {
