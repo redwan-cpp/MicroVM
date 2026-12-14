@@ -142,26 +142,32 @@ Requested by the user on 2026-12-10 ("Python + files") after the Mac demo of PR 
 - [ ] **Jailer mode with Python** (the user's root run of `make e2e-jailer`, after Part A and again after Part B): Python's file reads go through the host page cache, charged to the clone's cgroup
 - [ ] **On the Mac:** `scripts/macos/setup.sh --ref guest-python` (the aarch64 packages downloaded and checked in the Lima VM), `scripts/macos/vm.sh make e2e`; Python on aarch64 in the nested VM: `python3 -c pass`, the standard-library imports and a 1-million-iteration loop in a restored small clone; the image's size and free space there
 
-**Part B, branch `run-files`** (from `guest-python`): files into and out of a run.
-- [ ] `PutFiles` and `GetFiles` in the agent, the daemon's `RunRequest` and result, `sandboxctl run --put/--get`, the MCP tool's `files` and `outputs`; `ManifestFormat` 4 → 5
-- [ ] ADR-0010 (amends ADR-0009 decisions 2 and 4 and T14), the threat model, a learning doc, `docs/agents.md` with worked examples
-- [ ] **On the Mac:** a round trip through `scripts/macos/mcp.sh` with files
+**Part B, branch `run-files`** (from `guest-python`): files into and out of a run, built on the Linux desktop.
+- [x] `PutFiles` (unary, once, after `MountScratch`, before the first command after it) and `GetFiles` (server-streamed, 32 KiB pieces) in the agent, through `openat2` beneath `/work`, never through a link, never blocking on a FIFO, never across a mount; `agentclient` checks every header and byte against its own caps (hostile-guest tests: extra bytes, unasked paths, duplicates, huge sizes, a hang, an oversized message, cancellation)
+- [x] The daemon: `input_files`, `output_paths` and the output caps on `RunRequest` (one 960 KiB budget with stdin, the same limits at every layer); states `PUTTING_FILES` and `GETTING_FILES` (additive); `FileChunk` events in the `Run` stream only (never in `Logs` or the registry); per-path statuses from a fixed host vocabulary, labelled guest-reported; `put_files_us` and `get_files_us`; `files_in` and `files_out` in the audit record with the host's SHA-256; "this snapshot's agent is too old for files" for an old agent; `ManifestFormat` 4 → 5
+- [x] `sandboxrun` and the MCP tool's `files` and `outputs` (the result within 64 KiB, the MCP line limit derived from the largest input, about 3.8 MiB, with a test that sends it); the Part A review's wrapped-status fix (`sandboxrun.Status`); `sandboxctl run --put/--get/--force`; `sandboxctl ps RUN_ID` lists the files; the demo page knows the two states
+- [x] `make e2e` (`TestFilesInAndOut`: a Python script and a CSV in, a JSON report out; files at the limits; an executable in a nested folder; links, FIFOs and folders; a timeout collects nothing; a GetFiles failure keeps the exit code; the audit record and its chain; nothing left; and the same round trip through `sandboxctl mcp` in `TestMCPWithARealDaemon`)
+- [x] [ADR-0010](adr/0010-files-into-and-out-of-a-run.md) (amends ADR-0009 decisions 2 and 4 and T14), the threat model, [learning doc 12](learn/12-files-in-and-out.md), [docs/agents.md](agents.md) with two worked examples, README, CHANGELOG, [docs/macos.md](macos.md)
+- [ ] **Jailer mode with files** (the user's root run of `make e2e-jailer`)
+- [ ] **On the Mac:** `scripts/macos/setup.sh --ref run-files` (the store's format is now 5), then a round trip with files through `scripts/macos/mcp.sh` and a Claude Code session
+
+Upgrading to Part B: run `make guest snapshots` once (on a Mac, `scripts/macos/setup.sh`); a store built before says "run make snapshots".
 
 ### Week 5: policy
 - [ ] Policy schema v1 (YAML, deny by default), validation with clear errors
 - [ ] Size classes, cgroup CPU and memory limits, timeout, output cap, pid limit
-- [ ] Learning doc 12 (policies)
+- [ ] Learning doc 13 (policies; was 12 before week 4d took that number)
 
 ### Week 6: networking, part 1
 - [ ] Network namespace per clone, `tap0`, veth pair
 - [ ] Default: no route, plus an nftables drop
-- [ ] Learning docs 13 (networking from zero) and 14 (Linux networking: tap, netns, veth, nftables)
+- [ ] Learning docs 14 (networking from zero) and 15 (Linux networking: tap, netns, veth, nftables)
 
 ### Week 7: networking, part 2, and robustness
 - [ ] Egress allowlist: hostnames resolved on the host and pinned to IPs
 - [ ] Reconciler: remove orphaned chroots, taps, cgroups and rules when the daemon starts
 - [ ] `sandboxd.toml` config and systemd unit
-- [ ] Learning doc 15 (crash recovery and cleanup)
+- [ ] Learning doc 16 (crash recovery and cleanup)
 
 ### Week 8: **Demo 2**
 - [ ] Demo script: network off by default, allowlist policy, limits visible in the guest
@@ -170,16 +176,16 @@ Requested by the user on 2026-12-10 ("Python + files") after the Mac demo of PR 
 ### Week 9: **Escape suite**
 - [ ] `tests/escape/` pytest suite covering every category in the threat model
 - [ ] Fix what it finds; threat model v1
-- [ ] Tag `v0.3.0`; learning doc 16 (threat models and escape tests)
+- [ ] Tag `v0.3.0`; learning doc 17 (threat models and escape tests)
 
 ### Week 10: **Benchmarks**
 - [ ] `bench/restore.py`: p50/p99 with a per-phase breakdown, cold boot vs restore
 - [ ] Clones per GB from PSS (`/proc/<pid>/smaps_rollup`); concurrency sweep
-- [ ] `docs/benchmarks.md` table and charts; tag `v0.4.0`; learning doc 17 (benchmarks)
+- [ ] `docs/benchmarks.md` table and charts; tag `v0.4.0`; learning doc 18 (benchmarks)
 
 ### Week 11: hardening
 - [ ] Prometheus metrics, Go fuzzing of the policy parser, graceful shutdown, lint-clean
-- [ ] Learning doc 18 (production-quality Go)
+- [ ] Learning doc 19 (production-quality Go)
 
 ### Week 12: design and presentation
 - [ ] `docs/design/multi-host.md`: Stage 2 on paper (worker registry, memory-aware scheduler)
@@ -210,6 +216,7 @@ Requested by the user on 2026-12-10 ("Python + files") after the Mac demo of PR 
 | 4c (PR 1) | 0.7 | AI agents in the sandbox, PR 1 (the core, `sandboxctl mcp`, `scripts/macos/mcp.sh`, docs), wall-clock time of the build in one sitting (2026-12-09 21:54–22:35), checks, the KVM e2e runs and the hand checks of the Mac scripts with stand-ins included; the user's Mac run and a real Claude Code session are not in it |
 | 4c (PR 1, review) | 0.3 | The overseer's findings on PR 1 (the claimed label escaping its quotes on the page, a dropped session dying of SIGPIPE, tools/list in the read loop, lazy connect, 30.0 as an integer, two docs fixes), wall-clock 2026-12-09 22:30–22:45, the full check list included |
 | 4d (Part A) | 0.6 | Python and bash in the guest and the PR 1 follow-ups, wall-clock time of the build in one sitting (2026-12-13 18:18–18:55), the baseline and after measurements, the apk format check, checks and the KVM e2e runs included; the Mac and the root run are not in it |
+| 4d (Part B) | 0.7 | Files into and out of a run, wall-clock time of the build in one sitting (2026-12-14 23:16–23:58), the KVM e2e runs, the docs' examples tried for real, and the full check list included; the Mac, the root run and a real Claude Code session are not in it |
 
 ## Later (after the freeze)
 - Anchor the audit log's newest hash outside the file (for example in a second file root keeps, or a remote log), so removing the newest records or rewriting the whole chain is detected too (threat model T11)

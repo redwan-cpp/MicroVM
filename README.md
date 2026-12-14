@@ -35,13 +35,14 @@ until bin/sandboxctl ps > /dev/null 2>&1; do sleep 0.1; done   # wait until it a
 bin/sandboxctl run -- sh -c 'echo hello from a microVM > /work/note; cat note'
 bin/sandboxctl run -v --timeout 5s -- sh -c 'uname -r; ls /work'   # -v: every state change and the timings
 bin/sandboxctl run -- python3 -c 'import sqlite3, sys; print(sys.version.split()[0], sqlite3.sqlite_version)'   # Python 3, most of the standard library, no pip
+bin/sandboxctl run --put data.csv --get report.txt -- sh -c 'wc -l data.csv > report.txt'   # files in before, out after (needs a data.csv here)
 bin/sandboxctl ps --all               # active and recent runs
 bin/sandboxctl logs <run-id>          # the output the daemon kept
 bin/sandboxctl audit verify           # check the audit log's hash chain
 kill %1                               # stop the daemon: every clone destroyed, socket removed
 ```
 
-`sandboxctl run` exits with the command's exit code, or 124 if it timed out, 123 if its output hit the cap (`--max-output`, default 1 MiB) and 125 if the run failed. Each run gets a fresh clone with an empty `/work`; nothing is kept between runs. `make demo1` walks through all of it, three clones at once. Policies (`--policy`) arrive in week 5.
+`sandboxctl run` exits with the command's exit code, or 124 if it timed out, 123 if its output hit the cap (`--max-output`, default 1 MiB) and 125 if the run failed. Each run gets a fresh clone with an empty `/work`; nothing is kept between runs. `--put LOCAL[:REMOTE]` copies a file into `/work` before the command (at most 16 files, 128 KiB each, 512 KiB in all) and `--get REMOTE[:LOCAL]` copies one back after it exits (at most 1 MiB each; never over an existing local file without `--force`); see [ADR-0010](docs/adr/0010-files-into-and-out-of-a-run.md). `make demo1` walks through all of it, three clones at once. Policies (`--policy`) arrive in week 5.
 
 ## Showing the demo
 
@@ -63,7 +64,7 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 
 ### An AI agent in the sandbox
 
-`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run`, a `bash -c` command with Python 3 and most of its standard library in the VM, and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
+`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run`, a `bash -c` command with Python 3 and most of its standard library in the VM, text files passed in and named outputs brought back, and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
 
 ## Platforms
 
@@ -101,6 +102,8 @@ make         # list every target
 ```
 
 **Upgrading to the guest with Python (week 4d):** run `make guest snapshots` once. The guest's Alpine packages (Python 3, bash) come from `guest/packages-<arch>.lock`, each file checked against its SHA-256 on every build ([ADR-0004](docs/adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile)); the snapshot store's format is now 4, so a store built before refuses to open and says "run make snapshots". If the build says a locked package is gone from Alpine's mirror, run `scripts/lock-guest-packages.sh` (on an x86_64 Linux host) and commit the new lockfiles.
+
+**Upgrading to files in and out (week 4d, Part B):** run `make guest snapshots` once more (on a Mac, `scripts/macos/setup.sh`). The agent gained `PutFiles` and `GetFiles`, and the store's format is now 5, so an older store says "run make snapshots". Nothing new is downloaded.
 
 ### Jailer mode (needs root)
 
@@ -153,8 +156,8 @@ sudo rm -f /run/sandboxd/sandboxd.sock               # a jailer-mode daemon's so
 - [Build plan](docs/build-plan.md): week-by-week tasks, risks, hour log
 - [Threat model](docs/threat-model.md): attacker, trust boundaries, mitigations
 - [AI agents](docs/agents.md): connecting Claude Code through MCP, on Linux and on a Mac
-- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft) · [0009 AI agents in the sandbox](docs/adr/0009-agent-integration.md)
-- [Learning docs](docs/learn/README.md): how every part works, starting from zero with [the big picture](docs/learn/00-big-picture.md); the daemon and the life of one run, and the demo page, in [doc 11](docs/learn/11-the-daemon-and-a-run.md)
+- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft) · [0009 AI agents in the sandbox](docs/adr/0009-agent-integration.md) · [0010 files into and out of a run](docs/adr/0010-files-into-and-out-of-a-run.md)
+- [Learning docs](docs/learn/README.md): how every part works, starting from zero with [the big picture](docs/learn/00-big-picture.md); the daemon and the life of one run, and the demo page, in [doc 11](docs/learn/11-the-daemon-and-a-run.md); files into and out of a run in [doc 12](docs/learn/12-files-in-and-out.md)
 
 ## Stack
 

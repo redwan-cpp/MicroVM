@@ -46,7 +46,7 @@ PENDING ──→ RESTORING ──→ MOUNTING ──→ RUNNING ──→ STOPP
 | STOPPING | the clone is destroyed, then the audit record written | 60–100 ms |
 | DONE / FAILED | reported to you, last | |
 
-Each step is stamped with the time (`sandboxctl run -v` prints them). Any other step, say RUNNING back to RESTORING, is a bug, and the code refuses it.
+A run with files has two more steps, PUTTING_FILES before RUNNING and GETTING_FILES after it (doc 12). Each step is stamped with the time (`sandboxctl run -v` prints them). Any other step, say RUNNING back to RESTORING, is a bug, and the code refuses it.
 
 The important rule: **every run ends with STOPPING**. A failed restore, a broken agent, a timeout, you pressing Ctrl-C, the daemon shutting down: whatever happens, the clone is destroyed exactly once and the record is written, and only then do you hear "DONE" or "FAILED".
 
@@ -171,4 +171,4 @@ It has no token (the cookie is HttpOnly and SameSite=Strict, so another site's r
 | RSS / PSS | A process's memory: every page it holds (RSS), or its fair share of pages it shares with others (PSS) |
 | Token | A long random secret; whoever has it may use the page |
 
-**Next:** 12 · policies (week 5): what a run may ask for, and how the daemon says no.
+**Next:** [12 · Files into and out of a run](12-files-in-and-out.md): a script and its data in, a report out, and why the host never unpacks what the guest made.
