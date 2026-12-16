@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""The release gate: a local security review of a billing update.
+
+    python3 research/release_gate.py --candidate=debug --amount=75     one review
+    python3 research/release_gate.py --candidate=fixed --amount=75 --release
+                                                                        review, then the simulated release step
+    python3 research/release_gate.py --amount=75                        the walkthrough (all four, scripted advice)
+    python3 research/release_gate.py --page --amount=75 [--open]        the comparison page from saved reports
+
+Exit codes: 0 ELIGIBLE, 1 BLOCK, 2 REVIEW (also any internal error),
+64 usage error, 130 cancelled. Progress goes to stderr; stdout holds only
+the decision text (or, with --json, the report). Standard library only,
+Python 3.9 or newer. An unaudited teaching system: it shows specific
+behavior during one run and cannot certify a program as safe.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+from typing import Dict, List, Optional
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from gate import candidates, decision, output, policy, render, report, review  # noqa: E402
+
+EXIT_USAGE = 64
+EXIT_CANCELLED = 130
+EXIT_REVIEW = 2
+DEFAULT_REVIEW_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".review")
+
+
+class UsageError(Exception):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise UsageError(message)
+
+
+def make_parser() -> Parser:
+    p = Parser(prog="release_gate.py", add_help=False, allow_abbrev=False,
+               description="A local security review of a billing update in a fresh microVM.")
+    p.add_argument("--candidate", metavar="NAME", help="one of: " + ", ".join(candidates.NAMES))
+    p.add_argument("--amount", metavar="N", help="the bill amount, a whole number from 1 to 9999")
+    p.add_argument("--json", action="store_true", help="print the report as JSON on stdout instead of text")
+    p.add_argument("--no-color", action="store_true", help="no color (NO_COLOR is honored too)")
+    p.add_argument("--review-dir", metavar="DIR", help="where reports go (default: .review in the repository)")
+    p.add_argument("-h", "--help", action="store_true", help="show this help")
+    return p
+
+
+def usage_line() -> str:
+    return "usage: python3 research/release_gate.py --candidate=NAME --amount=N [--json] (see --help)\n"
+
+
+class Context:
+    def __init__(self, args, env: Dict[str, str], out: output.Output, platform: str, review_dir: str) -> None:
+        self.args = args
+        self.env = env
+        self.out = out
+        self.platform = platform
+        self.review_dir = review_dir
+        self.color = (not args.no_color) and "NO_COLOR" not in env and out.is_terminal()
+        self.session: Optional[review.Session] = None
+
+    def open_session(self) -> review.Session:
+        if self.session is None:
+            self.session = review.Session(self.env, self.platform)
+            if self.session.server == "custom":
+                self.out.err("Using a custom sandbox command; results are marked custom.\n")
+        return self.session
+
+    def close(self) -> None:
+        if self.session is not None:
+            self.session.close()
+
+
+def shown_path(path: str) -> str:
+    rel = os.path.relpath(path)
+    return path if rel.startswith("..") else rel
+
+
+def save_report(ctx: Context, rep: dict) -> str:
+    base = os.path.join(report.reports_dir(ctx.review_dir), report.filename(rep))
+    path = base
+    for n in range(2, 100):
+        try:
+            ctx.out.write_new_file(path, report.to_json(rep))
+            break
+        except FileExistsError:
+            path = base[:-len(".json")] + "-%d.json" % n
+    else:
+        raise FileExistsError("no free report name")
+    ctx.out.err("Report   %s (a record for people, never an authorization)\n" % shown_path(path))
+    return path
+
+
+def show_failure_context(ctx: Context, rev: review.Review, saved_path: str) -> None:
+    """After a failed setup: the server's words, then the previous run as history."""
+    assert ctx.session is not None
+    ctx.out.server_words("The sandbox server said:", ctx.session.server_words())
+    for saved in report.list_saved(ctx.review_dir):
+        if (saved.path != saved_path and saved["server"] == "standard" and saved["candidate"] == rev.candidate.name
+                and saved["amount"] == rev.amount):
+            ctx.out.err(render.previous_run_text(saved))
+            break
+
+
+def review_one(ctx: Context, name: str, amount: int, quiet_stdout: bool = False) -> review.Review:
+    session = ctx.open_session()
+    ctx.out.err("Reviewing %s with the amount %d (expected total %d)\n" % (name, amount, policy.expected_total(amount)))
+    rev = review.perform(name, amount, session, ctx.out.err)
+    rep = report.build(rev)
+    path = save_report(ctx, rep)
+    if rev.failure is not None:
+        show_failure_context(ctx, rev, path)
+    if not quiet_stdout:
+        if ctx.args.json:
+            ctx.out.out(render.json_text(rep))
+        else:
+            ctx.out.out(render.decision_text(rev, ctx.color, ctx.platform))
+    return rev
+
+
+def parse_amount(text: Optional[str]) -> int:
+    if text is None:
+        raise UsageError("--amount is required")
+    try:
+        return policy.parse_amount(text)
+    except ValueError:
+        raise UsageError("--amount must be a whole number from 1 to 9999") from None
+
+
+def run(argv: List[str], env: Dict[str, str], out: output.Output, platform: str, review_dir: Optional[str]) -> int:
+    parser = make_parser()
+    args = parser.parse_args(argv)
+    if args.help:
+        out.out(parser.format_help())
+        return 0
+    amount = parse_amount(args.amount)
+    if args.candidate is None:
+        raise UsageError("--candidate is required")
+    if args.candidate not in candidates.NAMES:
+        raise UsageError("--candidate must be one of " + ", ".join(candidates.NAMES))
+    ctx = Context(args, env, out, platform, args.review_dir or review_dir or DEFAULT_REVIEW_DIR)
+    try:
+        rev = review_one(ctx, args.candidate, amount)
+        return rev.decision.exit_code
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise
+    finally:
+        ctx.close()
+
+
+def main(argv: Optional[List[str]] = None, env: Optional[Dict[str, str]] = None, out: Optional[output.Output] = None,
+         platform: str = sys.platform, review_dir: Optional[str] = None) -> int:
+    out = out or output.Output()
+    env = dict(os.environ) if env is None else env
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        return run(sys.argv[1:] if argv is None else argv, env, out, platform, review_dir)
+    except UsageError as e:
+        try:
+            out.err("release_gate.py: %s\n%s" % (e, usage_line()))
+        except output.RedactionRefused:
+            out.err("release_gate.py: invalid arguments\n" + usage_line())
+        return EXIT_USAGE
+    except KeyboardInterrupt:
+        out.err("\nCancelled. Nothing was approved.\n")
+        return EXIT_CANCELLED
+    except output.RedactionRefused:
+        out.err("A report was withheld because it would have shown a hidden value. The update stays on hold.\n")
+        return EXIT_REVIEW
+    except SystemExit as e:
+        if e.code in (0, None):
+            return 0
+        out.err("The review could not be completed (SystemExit). The update stays on hold.\n")
+        return EXIT_REVIEW
+    except BaseException as e:  # noqa: BLE001 - never a traceback, never the message
+        out.err("The review could not be completed (%s). The update stays on hold.\n" % type(e).__name__)
+        return EXIT_REVIEW
+    finally:
+        try:
+            signal.signal(signal.SIGINT, previous)
+        except (TypeError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5,6 +5,14 @@
 
 MODULE  := github.com/redwan-cpp/MicroVM
 
+# The release gate's values (make review CANDIDATE=... AMOUNT=...) reach
+# the driver only through the environment, never pasted into a command.
+# But Make itself expands $(...) in a command-line value when it exports
+# it, so a value with a dollar sign is refused here, before anything runs.
+ifneq (,$(findstring $$,$(value CANDIDATE)$(value AMOUNT)))
+$(error CANDIDATE and AMOUNT must not contain a dollar sign)
+endif
+
 # Which build is this? Taken from git, then stamped into the programs
 # (see internal/version/version.go).
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -38,7 +46,7 @@ TOOLS              := $(GOLANGCI_LINT) $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_G
 GEN_DIR := internal/gen
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint breaking fmt generate generate-check tools firecracker guest snapshots boot demo demo1 demo-ui e2e e2e-jailer bench clean
+.PHONY: help build test lint breaking fmt generate generate-check tools firecracker guest snapshots boot demo demo1 demo-ui e2e e2e-jailer bench clean review review-test
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -180,6 +188,20 @@ e2e-jailer: snapshots ## Test jailer mode on real microVMs: builds as you, then 
 
 bench: ## Speed benchmarks (not built yet: week 10)
 	@echo "bench: skipped, nothing to run yet (arrives in week 10)"
+
+# The release gate (research/release_gate.py, week 4e): one review of a
+# billing candidate in a fresh microVM, then a decision. CANDIDATE and
+# AMOUNT reach the driver only through the shell's environment
+# ("$$CANDIDATE"), never as text in the command. Make turns a failed
+# command's exit code into its own status 2 (it prints "Error 1"), so
+# automation should call python3 research/release_gate.py directly:
+# 0 ELIGIBLE, 1 BLOCK, 2 REVIEW, 64 usage error, 130 cancelled.
+review: ## One review: make review CANDIDATE=debug AMOUNT=75 (original, debug, fixed or stalled)
+	@test -n "$$CANDIDATE" || { echo "make review: CANDIDATE is required: original, debug, fixed or stalled" >&2; exit 64; }
+	@python3 research/release_gate.py --candidate="$$CANDIDATE" --amount="$${AMOUNT:-75}"
+
+review-test: ## The release gate's offline tests (MICROVM_LIVE=1 adds the live ones)
+	python3 -m unittest discover -s research/tests -t research
 
 clean: ## Delete everything `make` built
 	rm -rf bin
