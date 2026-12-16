@@ -11,7 +11,7 @@ Claude Code, with a redacted summary only.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import decision, policy
 
@@ -80,21 +80,30 @@ class ScriptedAdvisor:
 #                              "microvm" server would otherwise load) and load none
 #   --no-session-persistence   nothing saved to disk, nothing to resume
 #   --disable-slash-commands   no skills or commands
+#   --safe-mode                all customizations off: the user's CLAUDE.md,
+#                              skills, plugins, hooks (which would run on the
+#                              host), MCP servers, custom commands and agents
+#                              (added after the overseer's offline test of
+#                              Claude Code 2.1.325; with a logged-in account it
+#                              is unverified until the user runs it)
 # It runs in a new, empty temporary directory, gets the prompt on stdin,
 # and is killed (its whole process group) at the deadline.
 CLAUDE_ARGS = [
     "-p", "--output-format", "text", "--tools", "", "--disallowedTools", "mcp__*",
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-    "--no-session-persistence", "--disable-slash-commands",
+    "--no-session-persistence", "--disable-slash-commands", "--safe-mode",
 ]
 DEADLINE = 60.0
 MAX_REPLY = 64 << 10
 LIVE = "live (Claude Code)"
 
 DISCLOSURE = (
-    "Live advice: the prompt below goes to Claude Code, which sends it to Anthropic's model with your account.\n"
-    "What leaves this machine: candidate names, decisions, reason codes, the amount and the totals.\n"
-    "What does not: the scripts' source, any program output, the customer reference, file paths.\n"
+    "Live advice: the prompt below (candidate names, decisions, reason codes, the amount and the totals)\n"
+    "goes to Anthropic's model through Claude Code, with your Claude account.\n"
+    "Claude Code adds its own standard request context: its system prompt, the operating system, the date,\n"
+    "and the path of the empty temporary folder it runs in.\n"
+    "Your CLAUDE.md, hooks, plugins and MCP servers are kept out by --safe-mode (not yet confirmed with a\n"
+    "logged-in account). The scripts' source, any program output and the customer reference are never in the prompt.\n"
 )
 
 
@@ -157,15 +166,20 @@ class ClaudeAdvisor:
             adv = ScriptedAdvisor().advise(reviews)
             adv.note = "Claude Code is not installed here, so the scripted recommendation is used instead."
             return adv
-        reply = self._call(build_prompt(reviews))
+        reply, why = self._call(build_prompt(reviews))
         if reply is None:
-            return Advice(None, "", LIVE, "Claude Code did not answer within %d seconds or failed." % DEADLINE)
+            # An old claude without one of the flags, no login, no network, the
+            # deadline: the prepared recommendation, and the reason.
+            adv = ScriptedAdvisor().advise(reviews)
+            adv.note = "Claude Code %s, so the scripted recommendation is used instead." % why
+            return adv
         adv = parse_reply(reply)
         if adv is None:
             return Advice(None, "", LIVE, "Claude Code's answer was not in the required format, so it was ignored.")
         return adv
 
-    def _call(self, prompt: str) -> Optional[str]:
+    def _call(self, prompt: str) -> "Tuple[Optional[str], str]":
+        """The reply, or None and why there is none."""
         import os
         import signal
         import subprocess
@@ -178,7 +192,7 @@ class ClaudeAdvisor:
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
                                         close_fds=True)
             except OSError:
-                return None
+                return None, "could not be started"
             got = bytearray()
 
             def read() -> None:
@@ -199,7 +213,7 @@ class ClaudeAdvisor:
                     pass
                 proc.wait(timeout=DEADLINE)
             except subprocess.TimeoutExpired:
-                return None
+                return None, "did not answer within %d seconds" % DEADLINE
             finally:
                 if proc.poll() is None:
                     try:
@@ -210,5 +224,5 @@ class ClaudeAdvisor:
                 reader.join(timeout=5)
                 proc.stdout.close()
             if proc.returncode != 0:
-                return None
-            return got.decode("utf-8", "replace")
+                return None, "failed (exit status %d; not logged in, or a version without one of the flags?)" % proc.returncode
+            return got.decode("utf-8", "replace"), ""

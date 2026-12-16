@@ -133,7 +133,7 @@ Requested by the user on 2026-12-16 ("Build it from the plan"). The specificatio
 - [x] Four reviewed billing candidates (`research/billing/`), the policy and its digest, the strict evidence parser, the decision rules
 - [x] The MCP client, the single review (`make review`), the redacted report, `--json`, exit codes 0/1/2/64/130
 - [x] The walkthrough with scripted advice (`make review-demo`), the comparison page (`make review-page`), the simulated release step (`make release`)
-- [x] Optional live advice through Claude Code (`--agent`), locked down; unverified with a real account
+- [x] Optional live advice through Claude Code (`--agent`): no tools, no MCP servers, `--safe-mode` (no CLAUDE.md, hooks or plugins), a scripted fallback on any failure; Claude Code's own request context still goes along; unverified with a real account
 - [x] Offline tests (`make review-test`, also in Python 3.9) and the live failure rehearsal on Linux ([docs/security-demo.md](security-demo.md))
 - [ ] **On the user's Mac:** `scripts/macos/mcp.sh --check`, the four single reviews, the walkthrough, the page in a Mac browser, the release step, `MICROVM_LIVE=1 make review-test` (pending; the commands are in [docs/security-demo.md](security-demo.md))
 - [ ] **On the user's Mac, with their Claude account:** one `--agent` walkthrough (pending; may consume account usage)

@@ -63,7 +63,7 @@ class FakeClaude(CliBase):
         self.assertFalse(os.path.exists(log["cwd"]))  # the empty folder is gone afterwards
         # The exact prompt was shown before it was sent, and it holds no secret, source or output.
         self.assertIn(log["prompt"], r.err)
-        self.assertIn("What leaves this machine", r.err)
+        self.assertIn(advice.DISCLOSURE, r.err)
         for forbidden in (support.REFERENCE, support.REFERENCE_DIGITS, "#!/bin/sh", "diag:", "total=", "gate-source", "fee=", "r-"):
             self.assertNotIn(forbidden, log["prompt"])
 
@@ -92,13 +92,26 @@ class FakeClaude(CliBase):
                 self.assertEqual(self.heads(r), ["original", "debug", "stalled"])
                 self.assertEqual(r.code, 1)
 
-    def test_failure_and_deadline(self):
+    def test_failure_and_deadline_fall_back_to_scripted(self):
+        # An old claude without --safe-mode, or no login, exits non-zero.
         r = Run(self, ["--amount=75", "--agent"], env=self.env(code=1, reply="{}"))
-        self.assertIn("No advice. The update stays on hold.", r.out)
+        self.assertIn("Claude Code failed (exit status 1; not logged in, or a version without one of the flags?), "
+                      "so the scripted recommendation is used instead.", r.err)
+        self.assertIn("Advice  scripted: review the prepared corrected update (fixed).", r.out)
+        self.assertEqual(self.heads(r), ["original", "debug", "fixed", "stalled"])
         with mock.patch.object(advice, "DEADLINE", 0.5):
             r = Run(self, ["--amount=75", "--agent"], env=self.env(sleep=30, reply="{}"))
-        self.assertIn("did not answer within", r.err)
-        self.assertEqual(self.heads(r), ["original", "debug", "stalled"])
+        self.assertIn("Claude Code did not answer within 0 seconds, so the scripted recommendation is used instead.", r.err)
+        self.assertIn("Advice  scripted:", r.out)
+
+    def test_safe_mode_and_a_true_disclosure(self):
+        self.assertIn("--safe-mode", advice.CLAUDE_ARGS)
+        d = advice.DISCLOSURE
+        self.assertNotIn("only", d.lower())
+        self.assertNotIn("file paths", d)
+        for want in ("system prompt", "operating system", "the date", "temporary folder", "--safe-mode", "CLAUDE.md", "hooks",
+                     "never in the prompt"):
+            self.assertIn(want, d)
 
     def test_not_installed_falls_back_to_scripted(self):
         r = Run(self, ["--amount=75", "--agent"], env={"PATH": self.tmp})
