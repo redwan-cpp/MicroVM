@@ -7,7 +7,8 @@ neither the report loader nor json, so it cannot read one.
 
 After an ELIGIBLE review it re-reads the candidate file, recomputes the
 policy digest, checks the amount and asks the sandbox for its runtime
-identity again. If anything differs or is missing, it holds. The policy
+identity again. If anything differs or is missing, or the review ran on a
+custom server command (MICROVM_MCP_COMMAND), it holds. The policy
 and amount checks are consistency checks (they are values in the same
 process); the protections that matter are the byte digest, the runtime
 identity and the rule that only a live review can be released. Advice
@@ -25,6 +26,7 @@ from .review import Review, Session
 
 TEXT = {
     "NOT_ELIGIBLE": "The review did not make the update eligible, so it cannot be released.",
+    "CUSTOM_SERVER": "The review ran on a custom sandbox command, not the standard sandbox, so it cannot be released.",
     "SOURCE_CHANGED": "The script changed after it was reviewed. Review it again.",
     "POLICY_CHANGED": "The rules changed after the review. Review it again.",
     "AMOUNT_CHANGED": "The amount is not the one that was reviewed. Review it again.",
@@ -54,6 +56,8 @@ def release(rev: object, session: Session, amount: int) -> ReleaseResult:
         raise TypeError("only a live review from this operation can be released")
     if rev.decision is None or rev.decision.decision != decision.ELIGIBLE:
         return _hold("NOT_ELIGIBLE")
+    if rev.server != "standard":
+        return _hold("CUSTOM_SERVER")
     cand = rev.candidate
     if (cand is None or not cand.source or not cand.sha256 or rev.runtime is None or not rev.evidence.run_id
             or not rev.policy_sha256 or rev.amount is None):

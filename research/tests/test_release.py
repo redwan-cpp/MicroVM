@@ -12,7 +12,32 @@ from tests.test_cli import CliBase, Run, make_review
 from tests.test_page import rep
 
 
+class CustomServer(CliBase):
+    def test_custom_server_holds(self):
+        # The fake server answers like the real one, but it is a custom command.
+        r = Run(self, ["--candidate=fixed", "--amount=75", "--release"])
+        self.assertEqual(r.code, 2)
+        self.assertTrue(r.out.startswith("ELIGIBLE"))
+        self.assertIn("Reason  CUSTOM_SERVER", r.out)
+        self.assertIn(release.TEXT["CUSTOM_SERVER"], r.out)
+        self.assertNotIn("RELEASE SIMULATED", r.out)
+
+    def test_unit(self):
+        rev = make_review("fixed", "fixed", server="custom")
+        s = mock.Mock(spec=review.Session)
+        s.info.return_value = rev.runtime
+        self.assertEqual(release.release(rev, s, 75).code, "CUSTOM_SERVER")
+
+
 class ReleaseCli(CliBase):
+    """As if the fake server were the standard one (only the release rule reads it)."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(review.Session, "server", new_callable=mock.PropertyMock, return_value="standard")
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_eligible_releases(self):
         r = Run(self, ["--candidate=fixed", "--amount=75", "--release"])
         self.assertEqual(r.code, 0, r.err)
