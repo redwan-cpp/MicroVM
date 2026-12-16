@@ -13,6 +13,7 @@ the total filled in. FAKE_MCP (JSON) picks a behavior:
   pidfile  write "<own pid> <grandchild pid>" there (orphan tests)
   log      append each sandbox_run command there
   info     a replacement for the sandbox_info text
+  info_changes, info_fails_later   the second sandbox_info differs or fails
 """
 
 import hashlib
@@ -27,6 +28,7 @@ FIX = os.path.join(HERE, "fixtures")
 BILLING = os.path.join(os.path.dirname(HERE), "billing")
 CONF = json.loads(os.environ.get("FAKE_MCP", "{}") or "{}")
 MODE = CONF.get("mode", "normal")
+INFO_CALLS = []
 
 
 def load(name):
@@ -103,6 +105,12 @@ def main():
                     send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": "sandbox_info: no daemon"}], "isError": True}})
                     continue
                 res = load("info")
+                INFO_CALLS.append(1)
+                if CONF.get("info_changes") and len(INFO_CALLS) > 1:
+                    text = res["content"][0]["text"].replace("snapshot 2026", "snapshot 2027")
+                    res = {"content": [{"type": "text", "text": text}], "isError": False}
+                if CONF.get("info_fails_later") and len(INFO_CALLS) > 1:
+                    res = {"content": [{"type": "text", "text": "sandbox_info: no daemon"}], "isError": True}
                 if "info" in CONF:
                     res = {"content": [{"type": "text", "text": CONF["info"]}], "isError": False}
                 send({"jsonrpc": "2.0", "id": rid, "result": res})

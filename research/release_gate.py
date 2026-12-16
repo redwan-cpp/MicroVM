@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from gate import advice, candidates, decision, output, page, policy, render, report, review  # noqa: E402
+from gate import advice, candidates, decision, output, page, policy, release, render, report, review  # noqa: E402
 
 EXIT_USAGE = 64
 EXIT_CANCELLED = 130
@@ -46,6 +46,7 @@ def make_parser() -> Parser:
                description="A local security review of a billing update in a fresh microVM.")
     p.add_argument("--candidate", metavar="NAME", help="one of: " + ", ".join(candidates.NAMES))
     p.add_argument("--amount", metavar="N", help="the bill amount, a whole number from 1 to 9999")
+    p.add_argument("--release", action="store_true", help="with --candidate: review, then the simulated release step")
     p.add_argument("--page", action="store_true", help="build the comparison page from saved reports (no sandbox)")
     p.add_argument("--open", action="store_true", help="with --page: open the page (open on macOS, xdg-open elsewhere)")
     p.add_argument("--json", action="store_true", help="print the report as JSON on stdout instead of text")
@@ -175,6 +176,23 @@ def get_advice(ctx: Context, advisor, done: List[review.Review]) -> "advice.Advi
     return adv
 
 
+def release_step(ctx: Context, rev: review.Review, amount: int) -> int:
+    """The simulated release step, in the same operation as the review."""
+    if rev.decision.decision != decision.ELIGIBLE:
+        ctx.out.out("\nRelease refused. %s The update stays on hold.\n" % release.TEXT["NOT_ELIGIBLE"])
+        return rev.decision.exit_code
+    ctx.out.err("Checking the reviewed script, the rules, the amount and the sandbox's runtime again...\n")
+    assert ctx.session is not None
+    result = release.release(rev, ctx.session, amount)
+    if not result.released:
+        ctx.out.out("\nHOLD    Release step · %s\n\n%s\nReason  %s\n" % (rev.candidate.name, result.sentence, result.code))
+        return EXIT_REVIEW
+    ctx.out.out("\nRELEASE SIMULATED. Nothing was deployed or published.\n"
+                "Released the reviewed bytes, source %s, policy %s, amount %d, run %s.\n"
+                % (result.released_sha256[:12], rev.policy_sha256[:12], rev.amount, rev.evidence.run_id))
+    return 0
+
+
 def build_page(out: output.Output, amount: int, review_dir: str, open_it: bool, platform: str) -> int:
     """The comparison page from saved standard reports; no sandbox is started."""
     chosen = page.select(report.list_saved(review_dir), amount)
@@ -208,18 +226,22 @@ def run(argv: List[str], env: Dict[str, str], out: output.Output, platform: str,
     if args.open and not args.page:
         raise UsageError("--open needs --page")
     if args.page:
-        if args.candidate is not None or args.json:
+        if args.candidate is not None or args.json or args.release:
             raise UsageError("--page takes only --amount, --open and --review-dir")
         return build_page(out, amount, args.review_dir or review_dir or DEFAULT_REVIEW_DIR, args.open, platform)
     if args.candidate is not None and args.candidate not in candidates.NAMES:
         raise UsageError("--candidate must be one of " + ", ".join(candidates.NAMES))
     if args.candidate is None and args.json:
         raise UsageError("--json needs --candidate (the walkthrough prints text only)")
+    if args.release and (args.candidate is None or args.json):
+        raise UsageError("--release needs --candidate and prints text only")
     ctx = Context(args, env, out, platform, args.review_dir or review_dir or DEFAULT_REVIEW_DIR)
     try:
         if args.candidate is None:
             return walkthrough(ctx, amount, advice.ScriptedAdvisor())
         rev = review_one(ctx, args.candidate, amount)
+        if args.release:
+            return release_step(ctx, rev, amount)
         return rev.decision.exit_code
     except KeyboardInterrupt:
         signal.signal(signal.SIGINT, signal.SIG_IGN)

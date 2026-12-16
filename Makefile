@@ -46,7 +46,7 @@ TOOLS              := $(GOLANGCI_LINT) $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_G
 GEN_DIR := internal/gen
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint breaking fmt generate generate-check tools firecracker guest snapshots boot demo demo1 demo-ui e2e e2e-jailer bench clean review review-demo review-page review-test
+.PHONY: help build test lint breaking fmt generate generate-check tools firecracker guest snapshots boot demo demo1 demo-ui e2e e2e-jailer bench clean review review-demo release review-page review-test
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -202,6 +202,10 @@ review: ## One review: make review CANDIDATE=debug AMOUNT=75 (original, debug, f
 
 review-demo: ## The release gate's walkthrough: all four candidates with scripted advice (AMOUNT=75)
 	@python3 research/release_gate.py --amount="$${AMOUNT:-75}"
+
+release: ## Review, then the simulated release step: make release CANDIDATE=fixed AMOUNT=75 (deploys nothing)
+	@test -n "$$CANDIDATE" || { echo "make release: CANDIDATE is required: original, debug, fixed or stalled" >&2; exit 64; }
+	@python3 research/release_gate.py --candidate="$$CANDIDATE" --amount="$${AMOUNT:-75}" --release
 
 review-page: ## The release gate's comparison page from saved reports (AMOUNT=75; no sandbox)
 	@python3 research/release_gate.py --page --amount="$${AMOUNT:-75}"
