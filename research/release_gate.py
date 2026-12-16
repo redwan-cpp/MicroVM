@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from gate import advice, candidates, decision, output, policy, render, report, review  # noqa: E402
+from gate import advice, candidates, decision, output, page, policy, render, report, review  # noqa: E402
 
 EXIT_USAGE = 64
 EXIT_CANCELLED = 130
@@ -46,6 +46,8 @@ def make_parser() -> Parser:
                description="A local security review of a billing update in a fresh microVM.")
     p.add_argument("--candidate", metavar="NAME", help="one of: " + ", ".join(candidates.NAMES))
     p.add_argument("--amount", metavar="N", help="the bill amount, a whole number from 1 to 9999")
+    p.add_argument("--page", action="store_true", help="build the comparison page from saved reports (no sandbox)")
+    p.add_argument("--open", action="store_true", help="with --page: open the page (open on macOS, xdg-open elsewhere)")
     p.add_argument("--json", action="store_true", help="print the report as JSON on stdout instead of text")
     p.add_argument("--no-color", action="store_true", help="no color (NO_COLOR is honored too)")
     p.add_argument("--review-dir", metavar="DIR", help="where reports go (default: .review in the repository)")
@@ -173,6 +175,20 @@ def get_advice(ctx: Context, advisor, done: List[review.Review]) -> "advice.Advi
     return adv
 
 
+def build_page(out: output.Output, amount: int, review_dir: str, open_it: bool, platform: str) -> int:
+    """The comparison page from saved standard reports; no sandbox is started."""
+    chosen = page.select(report.list_saved(review_dir), amount)
+    path = os.path.join(review_dir, "compare-%d.html" % amount)
+    out.replace_file(path, page.build(chosen, amount))
+    for name in page.PAGE_CANDIDATES:
+        r = chosen[name]
+        out.err("%-9s %s\n" % (name, "saved result %s, %s" % (r["run_id"], r["decision"]) if r else "no saved result"))
+    out.out("Page    %s\n" % shown_path(path))
+    if open_it and not out.open_local_file(path, platform):
+        out.err("The page could not be opened automatically; open the file above in a browser.\n")
+    return 0
+
+
 def parse_amount(text: Optional[str]) -> int:
     if text is None:
         raise UsageError("--amount is required")
@@ -189,6 +205,12 @@ def run(argv: List[str], env: Dict[str, str], out: output.Output, platform: str,
         out.out(parser.format_help())
         return 0
     amount = parse_amount(args.amount)
+    if args.open and not args.page:
+        raise UsageError("--open needs --page")
+    if args.page:
+        if args.candidate is not None or args.json:
+            raise UsageError("--page takes only --amount, --open and --review-dir")
+        return build_page(out, amount, args.review_dir or review_dir or DEFAULT_REVIEW_DIR, args.open, platform)
     if args.candidate is not None and args.candidate not in candidates.NAMES:
         raise UsageError("--candidate must be one of " + ", ".join(candidates.NAMES))
     if args.candidate is None and args.json:
