@@ -215,14 +215,22 @@ class ClaudeAdvisor:
             except subprocess.TimeoutExpired:
                 return None, "did not answer within %d seconds" % DEADLINE
             finally:
+                # Kill the whole group first, even after claude itself has
+                # exited: a descendant may still hold stdout open, and the
+                # reader would then wait for it. Every wait is bounded.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
                 if proc.poll() is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError):
-                        proc.kill()
-                    proc.wait()
+                    proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
                 reader.join(timeout=5)
-                proc.stdout.close()
+                if not reader.is_alive():  # closing under a blocked reader could block too
+                    proc.stdout.close()
             if proc.returncode != 0:
                 return None, "failed (exit status %d; not logged in, or a version without one of the flags?)" % proc.returncode
             return got.decode("utf-8", "replace"), ""

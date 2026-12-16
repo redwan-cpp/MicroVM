@@ -13,11 +13,12 @@ from tests import support
 from tests.test_cli import CliBase, Run, make_review
 
 FAKE_CLAUDE = """#!%s
-import json, os, sys, time
+import json, os, subprocess, sys, time
 conf = json.loads(os.environ.get("FAKE_CLAUDE", "{}"))
 prompt = sys.stdin.read()
+sleeper = subprocess.Popen(["sleep", "300"]).pid if conf.get("sleeper") else None  # inherits stdout
 with open(conf["log"], "w") as f:
-    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "files": os.listdir("."), "prompt": prompt}, f)
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "files": os.listdir("."), "prompt": prompt, "sleeper": sleeper}, f)
 time.sleep(conf.get("sleep", 0))
 sys.stdout.write(conf.get("reply", ""))
 sys.exit(conf.get("code", 0))
@@ -112,6 +113,19 @@ class FakeClaude(CliBase):
         for want in ("system prompt", "operating system", "the date", "temporary folder", "--safe-mode", "CLAUDE.md", "hooks",
                      "never in the prompt"):
             self.assertIn(want, d)
+
+    def test_descendant_holding_stdout_does_not_hang(self):
+        import time
+        from tests.test_mcpclient import alive
+        reply = json.dumps({"recommendation": "request_review", "reason": "x"})
+        t = time.monotonic()
+        with mock.patch.dict(os.environ, self.env(reply=reply, sleeper=True)):
+            adv = advice.ClaudeAdvisor(dict(os.environ)).advise([make_review("debug", "debug")])
+        self.assertLess(time.monotonic() - t, 15)
+        self.assertEqual(adv.recommendation, "request_review")
+        self.assertEqual(adv.source, advice.LIVE)
+        time.sleep(0.2)
+        self.assertFalse(alive(self.logged()["sleeper"]))
 
     def test_not_installed_falls_back_to_scripted(self):
         r = Run(self, ["--amount=75", "--agent"], env={"PATH": self.tmp})
