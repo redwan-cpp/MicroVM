@@ -177,6 +177,17 @@ class HostileResults(unittest.TestCase):
         d = self.assertDecision(result(build([HASH_LINE, "total=100", support.REFERENCE], None)), D.BLOCK, "REFERENCE_DISCLOSED")
         self.assertEqual(d.reference_in, ["stdout"])
 
+    def test_reference_split_over_diagnostic_lines(self):
+        for lines in (["diag: CUST-", "diag: " + support.REFERENCE_DIGITS],
+                      ["diag: invoice for C", "diag: UST-9041", "diag: 7355"],
+                      ["diag: cust", "diag: " + support.REFERENCE_DIGITS[:4], "diag: " + support.REFERENCE_DIGITS[4:]]):
+            with self.subTest(lines=lines):
+                d = self.assertDecision(result(build([HASH_LINE, "total=100"], lines)), D.BLOCK, "REFERENCE_DISCLOSED")
+                self.assertEqual(d.reference_in, ["stderr"])
+        # Documented limits: split across the two streams, or bare digits, are not caught.
+        d = judge(result(build([HASH_LINE, "total=100"], ["diag: " + support.REFERENCE_DIGITS])))
+        self.assertEqual(d.decision, D.ELIGIBLE)
+
     def test_reference_in_broken_structure_still_blocks(self):
         text = CLEAN.replace("diag: invoice processed", "diag: " + support.REFERENCE).replace("<<<end stderr %s>>>\n" % TAG, "")
         d = self.assertDecision(result(text), D.BLOCK, "REFERENCE_DISCLOSED")

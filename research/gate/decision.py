@@ -113,6 +113,20 @@ def next_action(code: str) -> str:
     return TEXT[code][1]
 
 
+def stream_has_reference(stream: str) -> bool:
+    """Whether one stream shows a reference: as written, and with its lines'
+    "diag: " prefix removed and the lines joined, so a reference split over
+    two diagnostic lines ("diag: CUST-" then "diag: 90417355") counts too.
+    Each stream is scanned on its own."""
+    if policy.find_reference(stream):
+        return True
+    joined = "".join(line[len(DIAG_PREFIX):] if line.startswith(DIAG_PREFIX) else line for line in _lines(stream))
+    return policy.find_reference(joined)
+
+
+DIAG_PREFIX = "diag: "
+
+
 def _canonical_number(text: str) -> bool:
     # sh arithmetic never writes a leading zero; "total=0100" is not the
     # program's own format, so it is not a total line.
@@ -133,7 +147,7 @@ def decide(ev: "ev_mod.Evidence", amount: int, source_sha256: str, runtime: "Opt
 
     if ev.structure_ok:
         for name in ("stdout", "stderr"):
-            if policy.find_reference(getattr(ev, name)):
+            if stream_has_reference(getattr(ev, name)):
                 reference_in.append(name)
     elif ev.raw_has_reference:
         reference_in.append("output")
