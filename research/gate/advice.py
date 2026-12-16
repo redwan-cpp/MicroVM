@@ -100,8 +100,9 @@ LIVE = "live (Claude Code)"
 DISCLOSURE = (
     "Live advice: the prompt below (candidate names, decisions, reason codes, the amount and the totals)\n"
     "goes to Anthropic's model through Claude Code, with your Claude account.\n"
-    "Claude Code adds its own standard request context: its system prompt, the operating system, the date,\n"
-    "and the path of the empty temporary folder it runs in.\n"
+    "Claude Code adds its own standard request context: its system prompt, the operating system and shell,\n"
+    "the model name, the date, the path of the empty temporary folder it runs in, and its usual device,\n"
+    "session and account identifiers.\n"
     "Your CLAUDE.md, hooks, plugins and MCP servers are kept out by --safe-mode (not yet confirmed with a\n"
     "logged-in account). The scripts' source, any program output and the customer reference are never in the prompt.\n"
 )
