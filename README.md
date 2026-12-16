@@ -64,6 +64,10 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 
 `sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run` and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
 
+### A release gate for a billing update
+
+`make review CANDIDATE=debug AMOUNT=75` runs one of four prepared billing scripts in a fresh microVM through the MCP server and prints a release decision (ELIGIBLE, BLOCK or REVIEW), the reason and the next action, with a redacted report; `make review-demo`, `make release` and `make review-page` add the walkthrough, a simulated release step and a comparison page for a non-technical audience. A host-side Python tool (standard library, Python 3.9+; [ADR-0012](docs/adr/0012-release-gate-driver-in-python.md)); the rehearsal, the measured run IDs and the limits are in [docs/security-demo.md](docs/security-demo.md) (verified on Linux; the Mac rehearsal is pending).
+
 ## Platforms
 
 | Platform | Status |
