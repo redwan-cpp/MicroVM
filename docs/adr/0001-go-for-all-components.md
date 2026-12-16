@@ -1,6 +1,6 @@
 # ADR-0001: Go for the daemon, the CLI and the guest agent
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0012](0012-release-gate-driver-in-python.md) (2026-12-16): the release-gate driver (`research/release_gate.py`) is Python too, a host-side demonstration tool outside the daemon, the CLI and the guest
 - **Date:** 2026-11-04
 
 ## Context
