@@ -11,6 +11,8 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 
 > **Scope change 2026-12-09, requested by the user:** an AI agent that runs the code it writes in the sandbox, for a demo to the instructor. It is [week 4c](#week-4c-ai-agents-in-the-sandbox-scope-change) below, in two PRs; it comes before week 5, with its hours logged.
 
+> **Scope change 2026-12-16, requested by the user:** the release-gate demonstration from the user's [development plan](development-plan.md) (Dec 13 to 27, freeze Dec 23), "a local security review before software ships". It is [week 4e](#week-4e-the-release-gate-demonstration-scope-change) below, on branch `release-gate` (from `agent-integration`), with its hours logged.
+
 ## Milestones
 
 | Week | Milestone | Done when | Tag |
@@ -125,6 +127,18 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 
 **PR 2, `agent-integration-2` (after the demo):** `sandboxctl ask` (our own agent with an API key) and `scripts/macos/ask.sh`; the Python image through a per-arch lockfile (ADR-0004 amendment); `make demo-agent`; `ask --dry-run`.
 
+### Week 4e: the release-gate demonstration (scope change)
+
+Requested by the user on 2026-12-16 ("Build it from the plan"). The specification is the user's plan, copied verbatim as [docs/development-plan.md](development-plan.md); the build plan is `.claude/plans/release-gate.md` (revision 2, approved by the architect). The plan describes a prototype as existing; it did not exist, so this builds it. Branch `release-gate`, from `agent-integration`: **merge `agent-integration` first, then `release-gate`.** Python, standard library, 3.9 ([ADR-0012](adr/0012-release-gate-driver-in-python.md)); threat model T15. No Go changes.
+- [x] Four reviewed billing candidates (`research/billing/`), the policy and its digest, the strict evidence parser, the decision rules
+- [x] The MCP client, the single review (`make review`), the redacted report, `--json`, exit codes 0/1/2/64/130
+- [x] The walkthrough with scripted advice (`make review-demo`), the comparison page (`make review-page`), the simulated release step (`make release`)
+- [x] Optional live advice through Claude Code (`--agent`), locked down; unverified with a real account
+- [x] Offline tests (`make review-test`, also in Python 3.9) and the live failure rehearsal on Linux ([docs/security-demo.md](security-demo.md))
+- [ ] **On the user's Mac:** `scripts/macos/mcp.sh --check`, the four single reviews, the walkthrough, the page in a Mac browser, the release step (pending)
+- [ ] **On the user's Mac, with their Claude account:** one `--agent` walkthrough (pending; may consume account usage)
+- [ ] The presentation to one person who does not code, and the recording (Dec 24 to 25, the user's)
+
 ### Week 5: policy
 - [ ] Policy schema v1 (YAML, deny by default), validation with clear errors
 - [ ] Size classes, cgroup CPU and memory limits, timeout, output cap, pid limit
@@ -176,7 +190,7 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 | Jailer needs root on the demo machine | Open, mostly retired: the week-4 jailer code (per-clone UIDs, the log pipe, the scratch copy, the jailer-mode daemon) passed several manual root runs of `make e2e-jailer` on the dev machine on 2026-11-24 (restore 28.6–60.5 ms; Demo 1 with three jailed UIDs), and the user ran `scripts/demo1.sh --jailer` on 2026-11-25. It is not in CI | Rootless mode, said out loud: `scripts/demo1.sh` prints "rootless mode (fallback)" ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) |
 | Nested Firecracker on Apple Silicon fails or is too slow (week 4b, part B) | Open, mostly retired if the numbers confirm it: the B0 spike (`scripts/macos/spike.sh`) ran on the M4 and worked, as the user reported; its results file (versions, timings) is pending, and the checklist after it has not run yet. Nested virtualization needs an M3 or newer and macOS 15 or newer; it may fail at vCPU creation, the vGIC, or LoadSnapshot (Apple's cores have no architectural PMU), and macOS or Lima updates may change it, so every run records their versions. Nested times are labelled as such | Accept a negative result without sinking hours into it: ADR-0008 records it, the Mac shows recordings only, live demos stay on the Linux desktop, and the rest of part B goes to "Later" |
 | Networking takes too long | — | Keep networking off and say so in the report |
-| Scope creep | Freeze after week 4. Two approved changes since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack, and week 4c (2026-12-09, AI agents in the sandbox, in two PRs); anything new found during them goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
+| Scope creep | Freeze after week 4. Two approved changes since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack, and week 4c (2026-12-09, AI agents in the sandbox, in two PRs), and week 4e (2026-12-16, the release-gate demonstration); anything new found during them goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
 | Overclaiming security | [Threat model](threat-model.md), [SECURITY.md](../SECURITY.md) | State that it is not audited |
 
 ## Hour log
