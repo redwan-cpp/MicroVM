@@ -46,7 +46,7 @@ The Linux x86_64 dev machine with KVM, rootless mode, Firecracker v1.17.0, kerne
 | Changed candidate between review and release (`fixed`, the file changes after the review) | ELIGIBLE, then HOLD, exit 2, `SOURCE_CHANGED` | ELIGIBLE, then HOLD, exit 2, `SOURCE_CHANGED` | r-1d500d50d7b44e5d |
 | Release of an unchanged eligible candidate | RELEASE SIMULATED, exit 0 | RELEASE SIMULATED, exit 0 | r-6e35787e97ab919d |
 | Sandbox unavailable (a server command that does not exist) | REVIEW, exit 2, `ENVIRONMENT_FAILED`, recovery action, "Previous run" on stderr only | as expected | none |
-| Ctrl-C during the stalled run | exit 130, "Cancelled. Nothing was approved.", no report, no process left | as expected | none |
+| Ctrl-C during the stalled run | exit 130, "Cancelled. Nothing was approved.", no report, no process left | as expected; no report was written, but the daemon logged the cancelled run as FAILED ("the caller went away") | r-fd44a3b3251e0913 |
 
 The two changed-candidate cases are simulated by the test (it changes the bytes it sends, or patches the file reader); the production code has no option that does either.
 
@@ -61,7 +61,7 @@ The two changed-candidate cases are simulated by the test (it changes the bytes 
 | `make review-demo AMOUNT=75` | original ELIGIBLE, debug BLOCK, scripted advice `use_fixed`, fixed ELIGIBLE, stalled BLOCK; the last one's code | as expected; Make status 2 | r-90e8c6bb57a129d5, r-1eaebd8309edf5d6, r-d182088e34a9638a, r-b59bc3488c40e3bb |
 | `make release CANDIDATE=fixed AMOUNT=75` | RELEASE SIMULATED | as expected; 0 | r-c1e91693095c28f3 |
 | `make release CANDIDATE=debug AMOUNT=75` | "Release refused" | as expected; Make status 2 | r-439840a51eb914e3 |
-| `make review-page AMOUNT=75` | the page, no sandbox | `.review/compare-75.html`: 100 and 100, No and Yes, Can proceed and Hold, "After the change: Total 100 · Customer number hidden · Can proceed"; opened as a file: no script, no link or source attribute, one `<details>` | none |
+| `make review-page AMOUNT=75` | the page, no sandbox | `.review/compare-75.html`: 100 and 100, No and Yes, Can proceed and Hold, "After the change: Total 100 · Customer number hidden · Can proceed"; opened as a file: no script, no link or source attribute, one `<details>`; dates labelled UTC | none |
 
 In every case stdout held only the decision text and stderr only the progress, and the synthetic reference appeared in neither, nor in any report or the page.
 
@@ -104,4 +104,5 @@ The reply must be one JSON object `{"recommendation": "use_fixed" | "keep_debug"
 - **The release step's policy and amount re-checks are consistency checks** (values in the same process). What matters is the byte digest, the runtime identity from `sandbox_info`, and the rule that only the live review of this same operation can be released; a saved report, even edited to say ELIGIBLE, cannot.
 - **Fake results:** setting `MICROVM_MCP_COMMAND` (a test hook) is announced and marks every report `custom`; the page and "Previous run" ignore custom reports, and the release step holds a review made that way (`CUSTOM_SERVER`), even an ELIGIBLE one. Whoever controls the host user's account can still change the code.
 - **Format coupling:** the driver parses the MCP tool's text; a change in that format gives REVIEW, never a pass.
+- **The page trusts the saved reports.** It shows the newest standard report per candidate from `.review/reports` that matches the amount, the current policy digest and the candidate's current source digest, as recorded: a report edited by hand to say ELIGIBLE shows "Can proceed". That is why a saved report, and the page made from it, is a record for people and never authorizes anything; only the live review in `make release` can. Its dates are the reports' UTC dates.
 - **Not built:** the plan's "highlight the line that changed" between two versions (a redacted source diff); it is the first item for after the demonstration, with structured daemon results and dashboard integration.

@@ -102,7 +102,7 @@ def _cell(text: str) -> str:
 def _date(r: Optional[report.SavedReport]) -> str:
     if r is None:
         return NO_RESULT
-    return "Saved result, run on " + r["created_at"][:10]
+    return "Saved result, run on %s (UTC)" % r["created_at"][:10]
 
 
 CSS = """
@@ -177,7 +177,8 @@ def build(chosen: Dict[str, Optional[report.SavedReport]], amount: int) -> str:
         "<h2>After the change</h2>",
         '<p class="after">%s</p>' % e(after_text(fix)),
         '<p class="note">%s</p>' % e(_date(fix) if fix is not None else "No saved result for the corrected update yet."),
-        '<p class="note">Saved results from this computer. A person still decides what ships. '
+        '<p class="note">Saved results from this computer (dates in UTC), shown as recorded: the page trusts the files '
+        "in .review/reports, so it is a record for people and never an authorization. A person still decides what ships. "
         "This teaching system shows what one run did; it cannot certify a program as safe.</p>",
         "<details>",
         "<summary>Technical details</summary>",
