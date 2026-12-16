@@ -32,6 +32,13 @@ def writes(path):
     for node in ast.walk(tree(path)):
         if isinstance(node, ast.Attribute) and dotted(node) in ("sys.stdout", "sys.stderr", "sys.__stdout__", "sys.__stderr__"):
             found.append(dotted(node))
+        if isinstance(node, ast.ImportFrom) and node.module == "sys":
+            found.extend("from sys import " + a.name for a in node.names
+                         if a.name in ("stdout", "stderr", "__stdout__", "__stderr__", "*"))
+        if isinstance(node, ast.Import):
+            found.extend("import " + a.name for a in node.names if a.name.split(".")[0] == "logging")
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "logging":
+            found.append("from logging import")
         if isinstance(node, ast.Call):
             name = dotted(node.func)
             if name == "os.open":
@@ -86,6 +93,66 @@ class OnlyOutputWrites(unittest.TestCase):
                 f.write("import sys, os\nprint(1)\nsys.stderr.write('x')\nopen('f', 'w')\nopen('g', mode='ab')\n"
                         "os.open('h', os.O_WRONLY | os.O_CREAT)\nos.open('i', os.O_RDONLY)\nos.fdopen(3, 'wb')\nopen('j')\n")
             self.assertEqual(sorted(writes(p)), sorted(["print", "sys.stderr", "open(w)", "open(ab)", "os.open(write)", "open(wb)"]))
+
+
+    def scratch(self, text):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        p = os.path.join(d, "bad.py")
+        with open(p, "w") as f:
+            f.write(text)
+        return p
+
+    def test_scanner_catches_sys_names_and_logging(self):
+        for text, want in [("from sys import stderr\nstderr.write('x')\n", "from sys import stderr"),
+                           ("from sys import stdout as o\n", "from sys import stdout"),
+                           ("from sys import *\n", "from sys import *"),
+                           ("import logging\nlogging.warning('x')\n", "import logging"),
+                           ("import logging.handlers\n", "import logging.handlers"),
+                           ("from logging import getLogger\n", "from logging import")]:
+            with self.subTest(text=text):
+                self.assertIn(want, writes(self.scratch(text)))
+        self.assertEqual(writes(self.scratch("from sys import argv, platform\n")), [])
+
+
+def report_imports(path):
+    """How a module could reach the saved-report loader or JSON, if at all."""
+    found = []
+    for node in ast.walk(tree(path)):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                parts = a.name.split(".")
+                if "report" in parts or parts[0] == "json":
+                    found.append("import " + a.name)
+        elif isinstance(node, ast.ImportFrom):
+            parts = (node.module or "").split(".")
+            if "report" in parts or parts[0] == "json":
+                found.append("from %s%s import" % ("." * node.level, node.module))
+            for a in node.names:
+                if a.name in ("report", "json", "load_saved", "list_saved", "SavedReport"):
+                    found.append("import name " + a.name)
+        elif isinstance(node, ast.Call) and dotted(node.func) in ("__import__", "importlib.import_module"):
+            found.append(dotted(node.func))
+    return found
+
+
+class ReleaseCannotReadReports(unittest.TestCase):
+    def test_release_py(self):
+        self.assertEqual(report_imports(os.path.join(GATE_DIR, "release.py")), [])
+
+    def test_scanner_catches_every_form(self):
+        import tempfile
+        for text in ["import gate.report\n", "from gate import report\n", "from gate.report import load_saved\n",
+                     "from . import report\n", "from .report import SavedReport\n", "import json\n",
+                     "from json import loads\n", "from gate import candidates, report as r\n",
+                     "importlib.import_module('gate.report')\n", "__import__('json')\n"]:
+            with self.subTest(text=text):
+                with tempfile.TemporaryDirectory() as d:
+                    p = os.path.join(d, "bad.py")
+                    with open(p, "w") as f:
+                        f.write(text)
+                    self.assertTrue(report_imports(p))
 
 
 class Processes(unittest.TestCase):
