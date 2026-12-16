@@ -46,6 +46,8 @@ def make_parser() -> Parser:
                description="A local security review of a billing update in a fresh microVM.")
     p.add_argument("--candidate", metavar="NAME", help="one of: " + ", ".join(candidates.NAMES))
     p.add_argument("--amount", metavar="N", help="the bill amount, a whole number from 1 to 9999")
+    p.add_argument("--agent", action="store_true",
+                   help="walkthrough only: ask Claude Code for live advice (may use account usage)")
     p.add_argument("--release", action="store_true", help="with --candidate: review, then the simulated release step")
     p.add_argument("--page", action="store_true", help="build the comparison page from saved reports (no sandbox)")
     p.add_argument("--open", action="store_true", help="with --page: open the page (open on macOS, xdg-open elsewhere)")
@@ -167,6 +169,10 @@ def walkthrough(ctx: Context, amount: int, advisor) -> int:
 
 
 def get_advice(ctx: Context, advisor, done: List[review.Review]) -> "advice.Advice":
+    if isinstance(advisor, advice.ClaudeAdvisor) and advisor.executable is not None:
+        # The exact prompt, before it is sent, with what leaves the machine.
+        ctx.out.err(advice.DISCLOSURE + "----- prompt -----\n" + advisor.prompt_for(done) + "----- end of prompt -----\n")
+        ctx.out.err("Asking Claude Code (at most %d seconds)...\n" % advice.DEADLINE)
     try:
         adv = advisor.advise(done)
     except Exception:  # noqa: BLE001 - failed advice never changes a decision
@@ -226,19 +232,22 @@ def run(argv: List[str], env: Dict[str, str], out: output.Output, platform: str,
     if args.open and not args.page:
         raise UsageError("--open needs --page")
     if args.page:
-        if args.candidate is not None or args.json or args.release:
+        if args.candidate is not None or args.json or args.release or args.agent:
             raise UsageError("--page takes only --amount, --open and --review-dir")
         return build_page(out, amount, args.review_dir or review_dir or DEFAULT_REVIEW_DIR, args.open, platform)
     if args.candidate is not None and args.candidate not in candidates.NAMES:
         raise UsageError("--candidate must be one of " + ", ".join(candidates.NAMES))
     if args.candidate is None and args.json:
         raise UsageError("--json needs --candidate (the walkthrough prints text only)")
+    if args.agent and args.candidate is not None:
+        raise UsageError("--agent is for the walkthrough (--amount alone)")
     if args.release and (args.candidate is None or args.json):
         raise UsageError("--release needs --candidate and prints text only")
     ctx = Context(args, env, out, platform, args.review_dir or review_dir or DEFAULT_REVIEW_DIR)
     try:
         if args.candidate is None:
-            return walkthrough(ctx, amount, advice.ScriptedAdvisor())
+            advisor = advice.ClaudeAdvisor(env) if args.agent else advice.ScriptedAdvisor()
+            return walkthrough(ctx, amount, advisor)
         rev = review_one(ctx, args.candidate, amount)
         if args.release:
             return release_step(ctx, rev, amount)
