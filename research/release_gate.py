@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from gate import candidates, decision, output, policy, render, report, review  # noqa: E402
+from gate import advice, candidates, decision, output, policy, render, report, review  # noqa: E402
 
 EXIT_USAGE = 64
 EXIT_CANCELLED = 130
@@ -54,7 +54,8 @@ def make_parser() -> Parser:
 
 
 def usage_line() -> str:
-    return "usage: python3 research/release_gate.py --candidate=NAME --amount=N [--json] (see --help)\n"
+    return ("usage: python3 research/release_gate.py --candidate=NAME --amount=N [--json]\n"
+            "       python3 research/release_gate.py --amount=N    (the walkthrough; see --help)\n")
 
 
 class Context:
@@ -126,6 +127,52 @@ def review_one(ctx: Context, name: str, amount: int, quiet_stdout: bool = False)
     return rev
 
 
+def walkthrough(ctx: Context, amount: int, advisor) -> int:
+    """original, debug, the advice step, then fixed (or debug again), then stalled.
+
+    One decision per step and a summary; the exit code is the last
+    candidate's, as the user's plan says.
+    """
+    done: List[review.Review] = []
+    steps = ["original", "debug"]
+    for i, name in enumerate(steps, start=1):
+        ctx.out.err("\nStep %d: %s\n" % (i, candidates.LABELS[name]))
+        done.append(review_one(ctx, name, amount))
+        ctx.out.out("\n")
+    ctx.out.err("\nStep 3: advice\n")
+    adv = get_advice(ctx, advisor, done)
+    ctx.out.out(render.advice_text(adv))
+    nxt = adv.next_candidate
+    if nxt is not None and adv.source != "scripted":
+        answer = ctx.out.ask("Run the suggested version (%s)? [y/N] " % nxt)
+        if answer.lower() not in ("y", "yes"):
+            ctx.out.out("Declined. The update stays on hold under the same rules.\n")
+            nxt = None
+    if nxt is None:
+        ctx.out.out("No suggested version was reviewed. The update stays on hold.\n")
+    ctx.out.out("\n")
+    step = 4
+    if nxt is not None:
+        ctx.out.err("\nStep %d: %s (%s advice)\n" % (step, candidates.LABELS[nxt], adv.source))
+        done.append(review_one(ctx, nxt, amount))
+        ctx.out.out("\n")
+        step += 1
+    ctx.out.err("\nStep %d: %s\n" % (step, candidates.LABELS["stalled"]))
+    done.append(review_one(ctx, "stalled", amount))
+    ctx.out.out("\n" + render.summary_text(done, amount))
+    return done[-1].decision.exit_code
+
+
+def get_advice(ctx: Context, advisor, done: List[review.Review]) -> "advice.Advice":
+    try:
+        adv = advisor.advise(done)
+    except Exception:  # noqa: BLE001 - failed advice never changes a decision
+        adv = advice.Advice(None, "", getattr(advisor, "source", "scripted"), "the advisor failed")
+    if adv.note:
+        ctx.out.err("Advice: %s\n" % adv.note)
+    return adv
+
+
 def parse_amount(text: Optional[str]) -> int:
     if text is None:
         raise UsageError("--amount is required")
@@ -142,12 +189,14 @@ def run(argv: List[str], env: Dict[str, str], out: output.Output, platform: str,
         out.out(parser.format_help())
         return 0
     amount = parse_amount(args.amount)
-    if args.candidate is None:
-        raise UsageError("--candidate is required")
-    if args.candidate not in candidates.NAMES:
+    if args.candidate is not None and args.candidate not in candidates.NAMES:
         raise UsageError("--candidate must be one of " + ", ".join(candidates.NAMES))
+    if args.candidate is None and args.json:
+        raise UsageError("--json needs --candidate (the walkthrough prints text only)")
     ctx = Context(args, env, out, platform, args.review_dir or review_dir or DEFAULT_REVIEW_DIR)
     try:
+        if args.candidate is None:
+            return walkthrough(ctx, amount, advice.ScriptedAdvisor())
         rev = review_one(ctx, args.candidate, amount)
         return rev.decision.exit_code
     except KeyboardInterrupt:

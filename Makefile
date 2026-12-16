@@ -46,7 +46,7 @@ TOOLS              := $(GOLANGCI_LINT) $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_G
 GEN_DIR := internal/gen
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint breaking fmt generate generate-check tools firecracker guest snapshots boot demo demo1 demo-ui e2e e2e-jailer bench clean review review-test
+.PHONY: help build test lint breaking fmt generate generate-check tools firecracker guest snapshots boot demo demo1 demo-ui e2e e2e-jailer bench clean review review-demo review-test
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -199,6 +199,9 @@ bench: ## Speed benchmarks (not built yet: week 10)
 review: ## One review: make review CANDIDATE=debug AMOUNT=75 (original, debug, fixed or stalled)
 	@test -n "$$CANDIDATE" || { echo "make review: CANDIDATE is required: original, debug, fixed or stalled" >&2; exit 64; }
 	@python3 research/release_gate.py --candidate="$$CANDIDATE" --amount="$${AMOUNT:-75}"
+
+review-demo: ## The release gate's walkthrough: all four candidates with scripted advice (AMOUNT=75)
+	@python3 research/release_gate.py --amount="$${AMOUNT:-75}"
 
 review-test: ## The release gate's offline tests (MICROVM_LIVE=1 adds the live ones)
 	python3 -m unittest discover -s research/tests -t research

@@ -183,7 +183,7 @@ class SandboxDown(CliBase):
 class Usage(CliBase):
     def test_usage_errors_exit_64(self):
         bad = [
-            [], ["--amount=75"], ["--candidate=debug"], ["--candidate=Debug", "--amount=75"], ["--candidate=../x", "--amount=75"],
+            [], ["--candidate=debug"], ["--candidate=Debug", "--amount=75"], ["--candidate=../x", "--amount=75"],
             ["--cand=debug", "--amount=75"], ["--candidate=debug", "--amo=75"], ["--candidate=debug", "--amount=75", "--bogus"],
             ["--candidate=debug", "--amount=75", "extra"],
         ] + [["--candidate=debug", "--amount=" + a] for a in

@@ -96,3 +96,30 @@ def previous_run_text(saved) -> str:
     when = saved["created_at"].replace("T", " ").replace("Z", " UTC")
     return ("Previous run (saved %s; not the outcome of this request): %s · %s · amount %d · %s\n"
             % (when, saved["decision"], saved["candidate"], saved["amount"], saved["run_id"] or "no run"))
+
+
+def advice_text(adv) -> str:
+    """The advice, labelled scripted or live; its reason is shown as labelled text only."""
+    if adv.recommendation is None:
+        return "Advice  %s: none. No advice. The update stays on hold.\n" % adv.source
+    nxt = adv.next_candidate
+    what = {"use_fixed": "review the prepared corrected update (fixed)",
+            "keep_debug": "keep the proposed update as it is (debug)",
+            "request_review": "hold the update for a person to review"}[adv.recommendation]
+    lines = ["Advice  %s: %s." % (adv.source, what)]
+    if adv.reason:
+        lines.append("        Its reason, as given: \"%s\"" % adv.reason)
+    if nxt is not None:
+        lines.append("        Advice only picks what is reviewed next. The same rules decide.")
+    return "\n".join(lines) + "\n"
+
+
+def summary_text(reviews, amount: int) -> str:
+    """One line per step, then the final status (the last candidate's)."""
+    lines = ["Summary  amount %d, expected total %d" % (amount, policy.expected_total(amount))]
+    for r in reviews:
+        total = "total %d" % r.decision.observed_total if r.decision.observed_total is not None else "no total"
+        lines.append("  %-9s %-9s %-10s %s" % (r.candidate.name, r.decision.decision, total, r.evidence.run_id or "no run"))
+    last = reviews[-1]
+    lines.append("Final    %s (%s): the exit code is the last candidate's." % (last.decision.decision, last.candidate.name))
+    return "\n".join(lines) + "\n"
