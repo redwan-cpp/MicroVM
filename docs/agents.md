@@ -2,7 +2,7 @@
 
 An AI coding agent writes code and then wants to run it. With MicroVM Sandbox connected, it runs that code in a fresh Firecracker microVM instead of on your machine: one disposable VM per command, no network, nothing kept afterwards. This page shows how to connect **Claude Code** through MCP (the Model Context Protocol), on Linux and on a Mac. The design is [ADR-0009](adr/0009-agent-integration.md); the risks are threat model [T14](threat-model.md).
 
-> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) **has not yet run on the user's Mac**: it was checked by hand during development and review with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
+> **Status (week 4c):** built and tested on the Linux desktop, with `make e2e` driving `sandboxctl mcp` as an MCP client would. The Mac wrapper (`scripts/macos/mcp.sh`) has run on the user's Mac, and its `--check` passes there, every step (2026-12-10). Its first run failed because macOS's own bash 3.2 cannot parse a `case` inside `$( ... )`, which neither a newer bash nor `bash -n` shows; the second, because a `sandboxd` that something else had started by hand in the VM held the state folder's lock (`--check` now says so). A real Claude Code session on the Mac has not been reported yet. Before those runs the wrapper was checked by hand with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests. No real Claude Code session has been run by the builder either: the `claude mcp add` lines below follow Claude Code's official documentation.
 
 ## How it works
 
@@ -57,6 +57,21 @@ claude mcp add --scope user microvm -- "$PWD/scripts/macos/mcp.sh"
 
 - `mcp.sh` starts the VM if it is stopped. Claude Code waits 30 s for an MCP server to start (`MCP_TIMEOUT`, in milliseconds), and starting the VM can take longer: start it first (`mcp.sh --check` does), or start Claude Code with `MCP_TIMEOUT=120000 claude`.
 - Its stdout is only the MCP session; its messages go to stderr. If Lima, the VM or ssh fails, it says so and exits non-zero, and `claude mcp list` shows the server as failed.
+- When `--check` finds no daemon, it prints the sandboxd processes in the VM and the end of the daemon's log there, and for the two causes seen so far it says what to do. A `sandboxd` that something else started (by hand, say) can hold the state folder and listen on another socket: `scripts/macos/vm.sh pkill -x sandboxd` stops it. Or there are no snapshots yet: `scripts/macos/vm.sh make snapshots`.
+
+## The Claude desktop app (Code tab)
+
+Anthropic's desktop documentation says the app's Code tab reads the same MCP configuration as the CLI (`~/.claude.json` and a project's `.mcp.json`), and also loads the Claude Desktop chat app's `claude_desktop_config.json`. So the `microvm` server added above should already be there: click **+** next to the prompt box and look under Connectors. **We have not tried this yet**, and some GitHub issues report servers that did not carry over, so check on your version.
+
+If it is missing, add it to the app's own configuration (the Claude Desktop app: Settings, Developer, Edit Config), with the absolute path of the script:
+
+```json
+{ "mcpServers": { "microvm": { "command": "/Users/you/MicroVM/scripts/macos/mcp.sh" } } }
+```
+
+On Linux the entry is `{ "command": "/path/to/MicroVM/bin/sandboxctl", "args": ["mcp", "--autostart"] }`. An app started from the Dock may have only the system PATH; `mcp.sh` adds Homebrew's folders itself, so it still finds `limactl`.
+
+The app has no `--disallowedTools` flag. Its permission rules come from the settings files, so to leave the agent only the sandbox, put the deny list from the next section in the `.claude/settings.json` of the folder you open in the app (not in `~/.claude/settings.json`, unless you want it everywhere).
 
 ## Making Claude Code use the sandbox only
 
