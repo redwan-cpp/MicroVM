@@ -60,10 +60,10 @@ installing Homebrew if you don't have it yet.
    limactl --version
    ```
 
-4. **This repository**, on the branch with the spike:
+4. **This repository** (its `main` branch):
 
    ```sh
-   git clone --branch macos-apple-silicon https://github.com/redwan-cpp/MicroVM.git
+   git clone https://github.com/redwan-cpp/MicroVM.git
    cd MicroVM
    ```
 
@@ -83,7 +83,7 @@ installing Homebrew if you don't have it yet.
    ```
 
    It creates the Lima VM `microvm` from the template (after `limactl
-   validate`), clones this repository at `macos-apple-silicon` inside it,
+   validate`), clones this repository at `main` inside it,
    installs the pinned Go (its SHA-256 checked), and then runs, each with
    PASS or FAIL:
 
@@ -194,7 +194,7 @@ More:
 ## After the spike: the checklist
 
 `scripts/macos/setup.sh` runs the same Mac checks as the spike, brings the
-VM's copy of the repository to `macos-apple-silicon` (or `--ref`), and
+VM's copy of the repository to `main` (or `--ref`), and
 runs `make firecracker build guest snapshots` in it. Then, on the Mac:
 
 1. `scripts/macos/setup.sh`
@@ -236,9 +236,9 @@ from `spike-results/spike-<time>.txt`.
 
 ## Python in the guest (week 4d): re-run setup
 
-The guest image now has Python 3 and bash ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile)), and the snapshot store's format went from 3 to 4. A VM set up before keeps its old store, which the new daemon refuses ("run make snapshots"). So after updating, **re-run `scripts/macos/setup.sh`** (with `--ref guest-python` until that branch is merged): it rebuilds the guest image and the snapshots in the VM. The first build there downloads the aarch64 packages that `guest/packages-aarch64.lock` names (about 16 MB from Alpine's mirror, each checked against its SHA-256), then keeps them in the VM's `guest/out/cache/apk/aarch64/`. If Alpine's mirror no longer has a locked package, the build stops and says so; the lockfile is then renewed on an x86_64 Linux host (`scripts/lock-guest-packages.sh`), not on the Mac. Run setup the day before a demo, not an hour before.
+The guest image now has Python 3 and bash ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile)), and the snapshot store's format went from 3 to 4. A VM set up before keeps its old store, which the new daemon refuses ("run make snapshots"). So after updating, **re-run `scripts/macos/setup.sh`**: it rebuilds the guest image and the snapshots in the VM. The first build there downloads the aarch64 packages that `guest/packages-aarch64.lock` names (about 16 MB from Alpine's mirror, each checked against its SHA-256), then keeps them in the VM's `guest/out/cache/apk/aarch64/`. If Alpine's mirror no longer has a locked package, the build stops and says so; the lockfile is then renewed on an x86_64 Linux host (`scripts/lock-guest-packages.sh`), not on the Mac. Run setup the day before a demo, not an hour before.
 
-**Files in and out (week 4d, Part B)** changed the agent, and the store's format went from 4 to 5: re-run `scripts/macos/setup.sh` once more after updating (with `--ref run-files` until that branch is merged). It downloads nothing new: the packages are the same. A round trip with files through `scripts/macos/mcp.sh` has not run on a Mac yet.
+**Files in and out (week 4d, Part B)** changed the agent, and the store's format went from 4 to 5: re-run `scripts/macos/setup.sh` once more after updating. It downloads nothing new: the packages are the same. A round trip with files through `scripts/macos/mcp.sh` has not run on a Mac yet.
 
 Not yet seen on a Mac: Python's start-up times on aarch64 in the nested VM, and the image built in the Lima VM (the x86_64 desktop builds the same aarch64 image and checks it, but runs nothing from it).
 

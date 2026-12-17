@@ -15,7 +15,7 @@
 # repository's README; the full output goes into a .log file beside it.
 #
 #   scripts/macos/spike.sh                 run it (15-30 minutes the first time)
-#   scripts/macos/spike.sh --ref main      test another branch, tag or full commit
+#   scripts/macos/spike.sh --ref REF       test another branch, tag or full commit (default main)
 #   scripts/macos/spike.sh --vm NAME       use another Lima VM name (default microvm)
 #   scripts/macos/spike.sh --check         only check this Mac (chip, macOS, Lima)
 #
@@ -35,7 +35,7 @@ usage() {
   sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-REF="macos-apple-silicon" # B0 is not on main yet
+REF="main"
 VM="${MICROVM_VM:-microvm}"
 CHECK_ONLY=0
 while [[ $# -gt 0 ]]; do

@@ -142,7 +142,7 @@ Requested by the user on 2026-12-10 ("Python + files") after the Mac demo of PR 
 - [x] PR 1 review follow-ups: the `Pdeathsig` comment; the autostart log capped during a session; one `tools/list` answer worked out at a time while the daemon hangs; "sandboxd is not running" for the model instead of gRPC's message with the socket path. (The Mac scripts' default `--ref` waits until PR 1 is merged.)
 - [x] ADR-0004 amendment (the decision, the trust statement, the `.apk` format), [docs/agents.md](agents.md), README, CHANGELOG, [docs/macos.md](macos.md)
 - [ ] **Jailer mode with Python** (the user's root run of `make e2e-jailer`, after Part A and again after Part B): Python's file reads go through the host page cache, charged to the clone's cgroup
-- [ ] **On the Mac:** `scripts/macos/setup.sh --ref guest-python` (the aarch64 packages downloaded and checked in the Lima VM), `scripts/macos/vm.sh make e2e`; Python on aarch64 in the nested VM: `python3 -c pass`, the standard-library imports and a 1-million-iteration loop in a restored small clone; the image's size and free space there
+- [ ] **On the Mac:** `scripts/macos/setup.sh` (the aarch64 packages downloaded and checked in the Lima VM), `scripts/macos/vm.sh make e2e`; Python on aarch64 in the nested VM: `python3 -c pass`, the standard-library imports and a 1-million-iteration loop in a restored small clone; the image's size and free space there
 
 **Part B, branch `run-files`** (from `guest-python`): files into and out of a run, built on the Linux desktop.
 - [x] `PutFiles` (unary, once, after `MountScratch`, before the first command after it) and `GetFiles` (server-streamed, 32 KiB pieces) in the agent, through `openat2` beneath `/work`, never through a link, never blocking on a FIFO, never across a mount; `agentclient` checks every header and byte against its own caps (hostile-guest tests: extra bytes, unasked paths, duplicates, huge sizes, a hang, an oversized message, cancellation)
@@ -151,7 +151,7 @@ Requested by the user on 2026-12-10 ("Python + files") after the Mac demo of PR 
 - [x] `make e2e` (`TestFilesInAndOut`: a Python script and a CSV in, a JSON report out; files at the limits; an executable in a nested folder; links, FIFOs and folders; a timeout collects nothing; a GetFiles failure keeps the exit code; the audit record and its chain; nothing left; and the same round trip through `sandboxctl mcp` in `TestMCPWithARealDaemon`)
 - [x] [ADR-0010](adr/0010-files-into-and-out-of-a-run.md) (amends ADR-0009 decisions 2 and 4 and T14), the threat model, [learning doc 12](learn/12-files-in-and-out.md), [docs/agents.md](agents.md) with two worked examples, README, CHANGELOG, [docs/macos.md](macos.md)
 - [ ] **Jailer mode with files** (the user's root run of `make e2e-jailer`)
-- [ ] **On the Mac:** `scripts/macos/setup.sh --ref run-files` (the store's format is now 5), then a round trip with files through `scripts/macos/mcp.sh` and a Claude Code session
+- [ ] **On the Mac:** `scripts/macos/setup.sh` (the store's format is now 5), then a round trip with files through `scripts/macos/mcp.sh` and a Claude Code session
 
 Upgrading to Part B: run `make guest snapshots` once (on a Mac, `scripts/macos/setup.sh`); a store built before says "run make snapshots".
 

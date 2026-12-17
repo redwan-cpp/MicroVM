@@ -143,8 +143,8 @@ claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart
 The sandbox runs in the Lima VM that `scripts/macos/setup.sh` prepared; Claude Code runs on the Mac and starts `scripts/macos/mcp.sh`, which reaches `sandboxctl mcp` in the VM over Lima's own SSH configuration (`~/.lima/microvm/ssh.config`, host `lima-microvm`).
 
 ```sh
-# once: the VM's repository at this branch, built (make firecracker build guest snapshots)
-scripts/macos/setup.sh --ref agent-integration
+# once, and again after an update: the VM's copy of main, built (make firecracker build guest snapshots)
+scripts/macos/setup.sh
 # check every piece: Lima, the VM, ssh, and one MCP session; PASS or FAIL per step
 scripts/macos/mcp.sh --check
 # connect Claude Code (an absolute path: Claude Code may start it from any folder)

@@ -5,7 +5,7 @@
 #   scripts/macos/setup.sh               check this Mac, then prepare the VM
 #   scripts/macos/setup.sh --check       only check this Mac (chip, macOS, Lima)
 #   scripts/macos/setup.sh --no-build    prepare the VM, but build nothing in it
-#   scripts/macos/setup.sh --ref main    another branch, tag or full commit
+#   scripts/macos/setup.sh --ref REF     another branch, tag or full commit (default main)
 #   scripts/macos/setup.sh --vm NAME     another Lima VM name (default microvm)
 #
 # On the Mac it only checks: an Apple M3 or newer, macOS 15 or newer, Lima
@@ -29,7 +29,7 @@ usage() {
   sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-REF="macos-apple-silicon" # Part B is not on main yet; then this becomes main
+REF="main"
 VM="${MICROVM_VM:-microvm}"
 CHECK_ONLY=0
 BUILD=1
