@@ -33,3 +33,6 @@ __pycache__/
 
 # The Mac spike's results (scripts/macos/spike.sh): paste them back, never commit
 /spike-results/
+
+# The release gate's reports and comparison pages (research/release_gate.py)
+/.review/

@@ -65,6 +65,10 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 
 `sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run`, a `bash -c` command with Python 3 and most of its standard library in the VM, and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
 
+### A release gate for a billing update
+
+`make review CANDIDATE=debug AMOUNT=75` runs one of four prepared billing scripts in a fresh microVM through the MCP server and prints a release decision (ELIGIBLE, BLOCK or REVIEW), the reason and the next action, with a redacted report; `make review-demo`, `make release` and `make review-page` add the walkthrough, a simulated release step and a comparison page for a non-technical audience. A host-side Python tool (standard library, Python 3.9+; [ADR-0012](docs/adr/0012-release-gate-driver-in-python.md)); the rehearsal, the measured run IDs and the limits are in [docs/security-demo.md](docs/security-demo.md) (verified on Linux; the Mac rehearsal is pending).
+
 ## Platforms
 
 | Platform | Status |
@@ -153,7 +157,7 @@ sudo rm -f /run/sandboxd/sandboxd.sock               # a jailer-mode daemon's so
 - [Build plan](docs/build-plan.md): week-by-week tasks, risks, hour log
 - [Threat model](docs/threat-model.md): attacker, trust boundaries, mitigations
 - [AI agents](docs/agents.md): connecting Claude Code through MCP, on Linux and on a Mac
-- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft) · [0009 AI agents in the sandbox](docs/adr/0009-agent-integration.md)
+- Architecture decisions: [0001 Go](docs/adr/0001-go-for-all-components.md) · [0002 gRPC](docs/adr/0002-grpc-for-apis.md) · [0003 snapshot constraints](docs/adr/0003-snapshot-constraints.md) · [0004 Alpine guest](docs/adr/0004-alpine-guest-rootfs.md) · [0005 rootless and jailer modes](docs/adr/0005-rootless-and-jailer-modes.md) · [0006 daemon socket and state ownership](docs/adr/0006-daemon-socket-and-state-ownership.md) · [0007 local demo UI over HTTP and SSE](docs/adr/0007-local-demo-ui-over-http-and-sse.md) · [0008 macOS on Apple Silicon through Lima](docs/adr/0008-macos-apple-silicon-through-lima.md) (draft) · [0009 AI agents in the sandbox](docs/adr/0009-agent-integration.md) · [0012 the release-gate driver in Python](docs/adr/0012-release-gate-driver-in-python.md)
 - [Learning docs](docs/learn/README.md): how every part works, starting from zero with [the big picture](docs/learn/00-big-picture.md); the daemon and the life of one run, and the demo page, in [doc 11](docs/learn/11-the-daemon-and-a-run.md)
 
 ## Stack
