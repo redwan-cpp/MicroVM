@@ -297,7 +297,7 @@ func TestExecCleanEnvironment(t *testing.T) {
 
 	got := strings.Split(strings.TrimSpace(res.stdout.String()), "\n")
 	slices.Sort(got)
-	want := []string{"FOO=bar", "HOME=/tmp", "LANG=C.UTF-8", "PATH=" + agent.FixedPath}
+	want := []string{"FOO=bar", "HOME=/tmp", "LANG=C.UTF-8", "PATH=" + agent.FixedPath, "PYTHONDONTWRITEBYTECODE=1", "PYTHONUNBUFFERED=1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("environment = %q, want exactly %q", got, want)
 	}

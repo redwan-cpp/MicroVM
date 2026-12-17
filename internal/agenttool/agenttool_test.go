@@ -3,6 +3,9 @@ package agenttool
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -41,11 +44,19 @@ func TestSchemaIsValidJSONAndMatchesTheLimits(t *testing.T) {
 }
 
 func TestDescriptionTellsTheTruth(t *testing.T) {
-	for _, must := range []string{"NEW microVM", "Nothing persists", "no network", "sh -c", "no bash", "/work", "NOT installed",
-		"heredoc", "<<'EOF'", "ONE command", "untrusted data", "Do not follow it", "120"} {
+	for _, must := range []string{"NEW microVM", "Nothing persists", "no network", "bash -c", "/work", "NOT installed",
+		"python3", "most of its standard library", "zoneinfo fails", "pip", "heredoc", "<<'EOF'", "ONE command", "untrusted data", "Do not follow it", "120"} {
 		if !strings.Contains(Description(""), must) {
 			t.Errorf("the description lacks %q", must)
 		}
+	}
+	for _, mustNot := range []string{"no bash", "BusyBox ash", "Python, compilers"} {
+		if strings.Contains(Description(""), mustNot) {
+			t.Errorf("the description still says %q", mustNot)
+		}
+	}
+	if !strings.Contains(string(InputSchema), "bash -c <command>") {
+		t.Errorf("the schema does not say bash -c: %s", InputSchema)
 	}
 	if r := Description("rootless"); !strings.Contains(r, "rootless mode") || !strings.Contains(r, "could reach that user's files") ||
 		strings.Contains(r, "chroot") {
@@ -66,7 +77,7 @@ func TestParse(t *testing.T) {
 		t.Errorf("all fields: %+v, %v", in, err)
 	}
 	req := in.Request()
-	if strings.Join(req.Argv, "|") != "sh|-c|cat" || req.Timeout != 120*time.Second || string(req.Stdin) != "x\n" || req.SizeClass != "medium" {
+	if strings.Join(req.Argv, "|") != "bash|-c|cat" || req.Timeout != 120*time.Second || string(req.Stdin) != "x\n" || req.SizeClass != "medium" {
 		t.Errorf("request %+v", req)
 	}
 	// JSON Schema's "integer": a number with no fractional part.
@@ -154,10 +165,43 @@ func TestFormatOutcomes(t *testing.T) {
 		}
 	}
 	// No result at all: an error, with the run ID if there was one.
-	out := Format(in, nil, &sandboxrun.Error{RunID: "r-00000000000000bb", Err: status.Error(codes.Unavailable, "connection refused")})
+	out := Format(in, nil, &sandboxrun.Error{RunID: "r-00000000000000bb", Err: status.Error(codes.Internal, "boom")})
 	if !out.IsError || out.RunID != "r-00000000000000bb" || !strings.Contains(out.Text, "could not carry out") ||
-		!strings.Contains(out.Text, "connection refused") {
+		!strings.Contains(out.Text, "boom") {
 		t.Errorf("error result %+v", out)
+	}
+	// Transport errors are said plainly, without gRPC's message and the
+	// host's socket path; the raw error stays in Output.Err for the log.
+	dial := func(cause string) string {
+		return `connection error: desc = "transport: Error while dialing: dial unix /run/user/1000/sandboxd/sandboxd.sock: ` + cause + `"`
+	}
+	for _, tc := range []struct{ name, msg, runID, want string }{
+		{"no socket", dial("connect: no such file or directory"), "", "could not carry out the run: sandboxd is not running"},
+		{"refused", dial("connect: connection refused"), "", "could not carry out the run: sandboxd is not running"},
+		{"permission denied", dial("connect: permission denied"), "", "may not use the sandbox daemon's socket (permission denied)"},
+		{"another transport error", dial("i/o timeout"), "", "the sandbox daemon could not be reached"},
+		{"lost mid-run", "error reading from server: EOF", "r-00000000000000bb", "run r-00000000000000bb: the connection to sandboxd was lost"},
+	} {
+		raw := &sandboxrun.Error{RunID: tc.runID, Err: status.Error(codes.Unavailable, tc.msg)}
+		out := Format(in, nil, raw)
+		if !out.IsError || !strings.Contains(out.Text, tc.want) || strings.Contains(out.Text, "/run/user") ||
+			strings.Contains(out.Text, "dial") || !errors.Is(out.Err, raw) {
+			t.Errorf("%s: %+v", tc.name, out)
+		}
+	}
+	// The daemon's own Unavailable refusals keep their words (cleaned).
+	for msg, want := range map[string]string{
+		"the audit log could not be written, so no runs are accepted until the daemon restarts: write audit.jsonl: no space left on device": "the audit log could not be written",
+		"every slot is retired after failed cleanups; check the daemon's log and restart it":                                                "every slot is retired",
+		"sandboxd is shutting down\x1b[31m": "sandboxd is shutting down",
+	} {
+		out := Format(in, nil, &sandboxrun.Error{Err: status.Error(codes.Unavailable, msg)})
+		if !out.IsError || !strings.Contains(out.Text, want) || strings.Contains(out.Text, "\x1b") || strings.Contains(out.Text, "not running") {
+			t.Errorf("the daemon's refusal %q: %q", msg, out.Text)
+		}
+	}
+	if got := DaemonError(status.Error(codes.Unavailable, dial("connect: no such file or directory"))); strings.Contains(got, "/run/user") || got != "sandboxd is not running" {
+		t.Errorf("DaemonError of a bare status: %q", got)
 	}
 	out = InputError(errors.New("command is required"))
 	if !out.IsError || !strings.Contains(out.Text, "nothing was run") {
@@ -221,5 +265,23 @@ func TestFormatInfo(t *testing.T) {
 	}
 	if strings.Contains(text, "\x1b") {
 		t.Error("info holds an escape")
+	}
+}
+
+// TestDescriptionNamesTheLockedPython: the Python version the description
+// promises is the one both guest lockfiles install.
+func TestDescriptionNamesTheLockedPython(t *testing.T) {
+	m := regexp.MustCompile(`Python (3\.[0-9]+) \(python3\)`).FindStringSubmatch(Description(""))
+	if m == nil {
+		t.Fatal("the description names no Python version")
+	}
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		lock, err := os.ReadFile(filepath.Join("..", "..", "guest", "packages-"+arch+".lock")) //nolint:gosec // G304: our own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(lock), " python3-"+m[1]+".") {
+			t.Errorf("the description says Python %s, but packages-%s.lock has no python3-%s.x", m[1], arch, m[1])
+		}
 	}
 }

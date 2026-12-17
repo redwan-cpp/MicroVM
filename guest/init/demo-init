@@ -21,6 +21,9 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null # often mounted by the kernel already
 mount -t tmpfs -o size=16m tmpfs /tmp       # the root disk is read-only
+# POSIX shared memory (Python's multiprocessing locks and pools need it).
+mkdir -p /dev/shm
+mount -t tmpfs -o size=16m,mode=1777,nosuid,nodev tmpfs /dev/shm
 hostname microvm
 export HOME=/root LS_COLORS=none # plain output on the serial console
 

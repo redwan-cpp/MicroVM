@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -214,6 +215,14 @@ func TestMCPWithARealDaemon(t *testing.T) {
 	}
 	t.Logf("the heredoc job's result:\n%s", text)
 
+	// What the description promises is there: bash runs the command,
+	// Python 3 with its standard library.
+	if text, isErr := c.call(8, mustJSON(t, map[string]any{"command": `[[ -n "$BASH_VERSION" ]] && echo "bash $BASH_VERSION"; python3 --version; python3 -c 'import json; print(json.dumps([1, 2]))'`}), time.Minute); isErr ||
+		!regexp.MustCompile(`(?m)^bash 5\.`).MatchString(text) || !regexp.MustCompile(`(?m)^Python 3\.14\.`).MatchString(text) ||
+		!strings.Contains(text, "[1, 2]\n") {
+		t.Errorf("bash and python3: %v\n%s", isErr, text)
+	}
+
 	// A command that exits non-zero is a normal result.
 	if text, isErr := c.call(4, `{"command":"echo oops >&2; exit 3"}`, time.Minute); isErr ||
 		!strings.Contains(text, "EXITED, exit code 3") || !strings.Contains(text, "oops") {
@@ -272,7 +281,7 @@ func TestMCPWithARealDaemon(t *testing.T) {
 	waitFor(t, "the cancelled run to end", func() bool { _, out := ctl("ps"); return !strings.Contains(out, "RUNNING") })
 	_, ps := ctl("ps", "--all")
 	t.Logf("sandboxctl ps --all:\n%s", ps)
-	if strings.Count(ps, fmt.Sprintf(`uid %d · via "mcp:e2e-client" (claimed)`, uid)) != 4 ||
+	if strings.Count(ps, fmt.Sprintf(`uid %d · via "mcp:e2e-client" (claimed)`, uid)) != 5 ||
 		strings.Count(ps, fmt.Sprintf(`uid %d · via "cli" (claimed)`, uid)) != 1 || !strings.Contains(ps, "TIMED_OUT") ||
 		!strings.Contains(ps, "FAILED") {
 		t.Errorf("ps --all lacks the labels or outcomes:\n%s", ps)
@@ -281,11 +290,11 @@ func TestMCPWithARealDaemon(t *testing.T) {
 	if code := daemon.stop(t, syscall.SIGTERM); code != 0 {
 		t.Errorf("sandboxd exited %d", code)
 	}
-	// The audit log: five records in a valid chain, each with the real
+	// The audit log: six records in a valid chain, each with the real
 	// UID and the claimed label.
 	path := audit.Path(root.AuditDir())
-	if sum, err := audit.Verify(path); err != nil || sum.Records != 5 {
-		t.Errorf("audit chain: %+v, %v; want 5 records", sum, err)
+	if sum, err := audit.Verify(path); err != nil || sum.Records != 6 {
+		t.Errorf("audit chain: %+v, %v; want 6 records", sum, err)
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // G304: the test's own state folder
 	if err != nil {
@@ -304,7 +313,7 @@ func TestMCPWithARealDaemon(t *testing.T) {
 		}
 		labels = append(labels, env.Record.Run.ClientClaimed)
 	}
-	if strings.Join(labels, ",") != "mcp:e2e-client,mcp:e2e-client,mcp:e2e-client,mcp:e2e-client,cli" {
+	if strings.Join(labels, ",") != "mcp:e2e-client,mcp:e2e-client,mcp:e2e-client,mcp:e2e-client,mcp:e2e-client,cli" {
 		t.Errorf("audit client_claimed: %q", labels)
 	}
 	checkNothingLeft(t, root, version)

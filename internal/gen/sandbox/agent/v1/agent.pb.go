@@ -139,8 +139,9 @@ type ExecRequest struct {
 	Argv []string `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
 	// env adds environment variables. The command never inherits the
 	// agent's own environment: it starts with only PATH (the fixed one
-	// above), HOME=/root and LANG=C.UTF-8. env may override HOME and LANG but
-	// not PATH. Names must match [A-Za-z_][A-Za-z0-9_]*; at most 64 entries.
+	// above), HOME=/root, LANG=C.UTF-8, PYTHONUNBUFFERED=1 and
+	// PYTHONDONTWRITEBYTECODE=1. env may override all of them but PATH.
+	// Names must match [A-Za-z_][A-Za-z0-9_]*; at most 64 entries.
 	Env map[string]string `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// working_dir is an absolute path in the guest. Empty means /work once
 	// MountScratch has mounted the scratch disk there, and "/" before.

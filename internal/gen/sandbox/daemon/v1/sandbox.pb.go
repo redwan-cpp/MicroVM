@@ -305,7 +305,8 @@ type RunRequest struct {
 	// ExecRequest.argv apply (agent/v1). Must not be empty.
 	Argv []string `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
 	// env adds environment variables on top of the guest's clean fixed
-	// environment (PATH, HOME, LANG). The same rules as the agent's
+	// environment (PATH, HOME=/root, LANG=C.UTF-8, PYTHONUNBUFFERED=1,
+	// PYTHONDONTWRITEBYTECODE=1; env may override all but PATH). The same rules as the agent's
 	// ExecRequest.env: names [A-Za-z_][A-Za-z0-9_]*, PATH may not change,
 	// at most 64 entries. Values are never written to the audit log.
 	Env map[string]string `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`

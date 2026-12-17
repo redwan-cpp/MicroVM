@@ -34,6 +34,7 @@ bin/sandboxd serve &                  # the daemon, rootless, on $XDG_RUNTIME_DI
 until bin/sandboxctl ps > /dev/null 2>&1; do sleep 0.1; done   # wait until it answers (it hashes the store first)
 bin/sandboxctl run -- sh -c 'echo hello from a microVM > /work/note; cat note'
 bin/sandboxctl run -v --timeout 5s -- sh -c 'uname -r; ls /work'   # -v: every state change and the timings
+bin/sandboxctl run -- python3 -c 'import sqlite3, sys; print(sys.version.split()[0], sqlite3.sqlite_version)'   # Python 3, most of the standard library, no pip
 bin/sandboxctl ps --all               # active and recent runs
 bin/sandboxctl logs <run-id>          # the output the daemon kept
 bin/sandboxctl audit verify           # check the audit log's hash chain
@@ -62,7 +63,7 @@ bin/sandboxctl ui export --from demo.jsonl     # one HTML file: microvm-recordin
 
 ### An AI agent in the sandbox
 
-`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run` and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
+`sandboxctl mcp` lets an AI coding agent such as Claude Code run the code it writes in a fresh microVM per command (MCP over stdio; tools `sandbox_run`, a `bash -c` command with Python 3 and most of its standard library in the VM, and `sandbox_info`): `claude mcp add --scope user microvm -- "$PWD/bin/sandboxctl" mcp --autostart` on Linux, `scripts/macos/mcp.sh` on a Mac. The demo page shows the agent's runs live, labelled `via "mcp:claude-code" (claimed)` after the real UID. How to connect it, how to keep the agent off your own shell, and what rootless mode means for model-written code: [docs/agents.md](docs/agents.md) ([ADR-0009](docs/adr/0009-agent-integration.md); the Mac wrapper is not yet confirmed on a Mac).
 
 ### A release gate for a billing update
 
@@ -84,11 +85,11 @@ Requires:
 - Go 1.27+
 - util-linux 2.38 or newer (`unshare --map-auto` builds the guest disk without sudo)
 - subordinate uid/gid ranges for your user in `/etc/subuid` and `/etc/subgid` (most distributions add them when the user is created)
-- e2fsprogs 1.47 or newer (`mkfs.ext4 -d` builds the guest disk and each snapshot's scratch disk template), curl and bash 5
+- e2fsprogs 1.47 or newer (`mkfs.ext4 -d` builds the guest disk and each snapshot's scratch disk template; `debugfs` checks the disk without mounting it), curl and bash 5
 
 ```bash
 make firecracker  # pinned Firecracker + jailer into third_party/, SHA-256 checked
-make guest   # pinned guest kernel + rootless Alpine root disk with sandbox-agent into guest/out/
+make guest   # pinned guest kernel + rootless Alpine root disk with Python 3, bash and sandbox-agent into guest/out/
 make boot    # boot one microVM through Firecracker's API, run one job, destroy it
 make demo    # live walkthrough of the project, one step per Enter
 make demo1   # Demo 1: sandboxd runs three clones at once from one snapshot (rootless; scripts/demo1.sh --jailer for jailer mode)
@@ -102,6 +103,8 @@ make e2e-jailer # a restore and Demo 1 in jailer mode (needs root, see below)
 make lint    # pinned golangci-lint, buf lint and go vet
 make         # list every target
 ```
+
+**Upgrading to the guest with Python (week 4d):** run `make guest snapshots` once. The guest's Alpine packages (Python 3, bash) come from `guest/packages-<arch>.lock`, each file checked against its SHA-256 on every build ([ADR-0004](docs/adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile)); the snapshot store's format is now 4, so a store built before refuses to open and says "run make snapshots". If the build says a locked package is gone from Alpine's mirror, run `scripts/lock-guest-packages.sh` (on an x86_64 Linux host) and commit the new lockfiles.
 
 ### Jailer mode (needs root)
 

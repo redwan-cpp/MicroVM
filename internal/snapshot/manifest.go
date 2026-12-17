@@ -17,7 +17,14 @@ import (
 // architecture, the guest kernel's version and the cold boot time. A
 // store of an older format lacks them, so opening it says "run make
 // snapshots".
-const ManifestFormat = 3
+//
+// Format 4 (week 4d) changes no field: it marks the guest image with
+// Python and bash and the agent that gives commands PYTHONUNBUFFERED. An
+// older store still opens on its own (it checks its own hard-linked root
+// disk, not guest/out/rootfs.ext4) and would quietly keep serving the old
+// image and agent; raising the format makes it say "run make snapshots"
+// instead.
+const ManifestFormat = 4
 
 // maxManifestSize is the largest manifest.json we read.
 const maxManifestSize = 64 << 10

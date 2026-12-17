@@ -60,7 +60,13 @@ const (
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
 	codeInternal       = -32603
+	// codeBusy is in the range JSON-RPC leaves to the server.
+	codeBusy = -32000
 )
+
+// maxListWaiting is how many tools/list requests may wait for the one in
+// flight (itself included); more are refused at once.
+const maxListWaiting = 16
 
 // Server is one MCP session. Set its fields, then call Serve once.
 type Server struct {
@@ -82,7 +88,10 @@ type Server struct {
 	label    string                        // the client label, from initialize
 	mode     string                        // the daemon's mode, once Info answered
 	inFlight map[string]context.CancelFunc // tools/call by request ID
-	wg       sync.WaitGroup
+	// listWaiting holds the IDs of the tools/list requests that the one
+	// tools/list in flight answers; nil when none is in flight.
+	listWaiting []json.RawMessage
+	wg          sync.WaitGroup
 }
 
 // message is any incoming JSON-RPC message. A request has a method and
@@ -278,19 +287,54 @@ func (s *Server) handle(ctx context.Context, line []byte) {
 	case "ping":
 		s.reply(m.ID, struct{}{})
 	case "tools/list":
-		// Off the read loop: the description asks the daemon for its mode,
-		// and a daemon that hangs must not hold up ping or a cancel.
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			defer s.recoverTo(m.ID)
-			s.reply(m.ID, map[string]any{"tools": s.tools(ctx)})
-		}()
+		s.list(ctx, m.ID)
 	case "tools/call":
 		s.call(ctx, m)
 	default:
 		s.fail(m.ID, codeMethodNotFound, "method not found: "+clip(m.Method))
 	}
+}
+
+// list answers tools/list off the read loop: the description asks the
+// daemon for its mode, and a daemon that hangs must not hold up ping or a
+// cancel. One answer is worked out at a time: a tools/list that arrives
+// while one is in flight waits for its answer (at most maxListWaiting of
+// them; more get an error), so a hanging daemon costs one goroutine, not
+// one per request.
+func (s *Server) list(ctx context.Context, id json.RawMessage) {
+	s.mu.Lock()
+	if s.listWaiting != nil {
+		if len(s.listWaiting) >= maxListWaiting {
+			s.mu.Unlock()
+			s.fail(id, codeBusy, "too many tools/list requests are waiting for the sandbox daemon; try again later")
+			return
+		}
+		s.listWaiting = append(s.listWaiting, id)
+		s.mu.Unlock()
+		return
+	}
+	s.listWaiting = []json.RawMessage{id}
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		var tools []tool
+		func() {
+			defer s.recoverTo(nil) // logged here; each waiting request gets the error below
+			tools = s.tools(ctx)
+		}()
+		s.mu.Lock()
+		ids := s.listWaiting
+		s.listWaiting = nil
+		s.mu.Unlock()
+		for _, id := range ids {
+			if tools == nil {
+				s.fail(id, codeInternal, "internal error")
+			} else {
+				s.reply(id, map[string]any{"tools": tools})
+			}
+		}
+	}()
 }
 
 // notification handles a message without an id.
@@ -452,7 +496,12 @@ func (s *Server) call(ctx context.Context, m message) {
 			runner.Label = label
 			out := agenttool.Run(callCtx, &runner, p.Arguments)
 			res = textResult(out.Text, out.IsError)
-			s.Log.Printf("mcp: sandbox_run: run %s, isError %v", out.RunID, out.IsError)
+			if out.Err != nil {
+				// The raw error, host paths and all: for this log only.
+				s.Log.Printf("mcp: sandbox_run: run %s, isError %v: %v", out.RunID, out.IsError, out.Err)
+			} else {
+				s.Log.Printf("mcp: sandbox_run: run %s, isError %v", out.RunID, out.IsError)
+			}
 		case agenttool.InfoName:
 			res = s.info(callCtx, p.Arguments)
 		}
@@ -467,12 +516,14 @@ func (s *Server) call(ctx context.Context, m message) {
 }
 
 // recoverTo turns a panic in a request's goroutine into an internal
-// error for that request, and a log line; the server goes on. Use it
-// deferred.
+// error for that request (none for a nil id), and a log line; the server
+// goes on. Use it deferred.
 func (s *Server) recoverTo(id json.RawMessage) {
 	if v := recover(); v != nil {
 		s.Log.Printf("mcp: a request panicked: %v\n%s", v, debug.Stack())
-		s.fail(id, codeInternal, "internal error")
+		if id != nil {
+			s.fail(id, codeInternal, "internal error")
+		}
 	}
 }
 
@@ -486,7 +537,8 @@ func (s *Server) info(ctx context.Context, args json.RawMessage) callResult {
 	}
 	info, err := s.Runner.Info(ctx)
 	if err != nil {
-		return textResult("sandbox_info: the sandbox daemon did not answer: "+clip(err.Error()), true)
+		s.Log.Printf("mcp: sandbox_info: %v", err) // the raw error, for this log only
+		return textResult("sandbox_info: the sandbox daemon did not answer: "+agenttool.DaemonError(err), true)
 	}
 	return textResult(agenttool.FormatInfo(info), false)
 }

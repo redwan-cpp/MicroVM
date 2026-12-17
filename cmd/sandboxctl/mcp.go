@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -191,7 +192,6 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 	if err != nil {
 		return nil, fmt.Errorf("--autostart: %w", err)
 	}
-	defer logFile.Close() //nolint:errcheck // the child has its own copy
 	// The daemon's default paths (third_party/firecracker) are relative
 	// to the repository, the folder above bin/.
 	cmd := exec.Command(sandboxd, args...) //nolint:gosec // G204: our own binary, next to this one
@@ -203,16 +203,33 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 		// reach it; we stop it ourselves, so its runs end cleanly.
 		Setpgid: true,
 		// If this process dies without stopping it (SIGKILL), the kernel
-		// sends it SIGTERM, and it shuts down as usual.
+		// sends it SIGTERM, and it shuts down as usual. Strictly, the
+		// kernel follows the OS thread that started the child, not the
+		// process: this is safe because nothing here calls
+		// runtime.LockOSThread without its UnlockOSThread, so the Go
+		// runtime never ends that thread while the process lives.
 		Pdeathsig: syscall.SIGTERM,
 	}
 	logger.Printf("--autostart: starting %s %v in %s; its log: %s", sandboxd, args, cmd.Dir, logPath)
 	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
 		return nil, fmt.Errorf("--autostart: %w", err)
 	}
+	// The daemon has its own copy of the log file. Ours keeps the log
+	// within its cap for as long as the session lasts, and is closed when
+	// the session (or the daemon we started) ends.
+	stopCap := make(chan struct{})
+	daemonDone := make(chan struct{})
+	go capLog(logFile, maxAutostartLog, autostartLogCheck, stopCap, daemonDone)
+	stopCapping := sync.OnceFunc(func() { close(stopCap) })
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		close(daemonDone) // capLog leaves a dead daemon's last words alone
+		exited <- err
+	}()
 	stopIt := func() {
+		defer stopCapping()
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case err := <-exited:
@@ -232,6 +249,7 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 				// Ours ended, but a daemon answers: another one holds the
 				// state folder and listens here. Use it.
 				logger.Printf("--autostart: the new sandboxd ended (%v), but one already answers at %s; using it", err, socket)
+				stopCapping()
 				return nothing, nil
 			default:
 			}
@@ -245,10 +263,12 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 			for range 50 {
 				if answers(ctx, socket) {
 					logger.Printf("--autostart: the new sandboxd ended (%v), but one answers at %s; using it", err, socket)
+					stopCapping()
 					return nothing, nil
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
+			stopCapping()
 			return nil, fmt.Errorf("--autostart: sandboxd ended before it answered (%w); see its log, %s (make snapshots first?)", err, logPath)
 		case <-ctx.Done():
 			stopIt()
@@ -264,8 +284,13 @@ func ensureDaemon(ctx context.Context, socket, stateDir string, getenv func(stri
 const autostartLogName = "sandboxd-autostart.log"
 
 // maxAutostartLog bounds that log: it starts empty again when it has
-// grown past this.
+// grown past this, when it is opened and, while the session lasts, every
+// autostartLogCheck.
 const maxAutostartLog = 1 << 20
+
+// autostartLogCheck is how often a session looks at the log's size. The
+// daemon logs a line or two per run, so the log stays near its cap.
+const autostartLogCheck = 30 * time.Second
 
 // openAutostartLog opens the autostarted daemon's log in stateDir
 // (created 0700 if missing): mode 0600, appended to, never through a
@@ -284,4 +309,38 @@ func openAutostartLog(stateDir string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	return f, path, nil
+}
+
+// capLog empties f, with a note, whenever it has grown past limit: it
+// looks every interval until stop or daemonDone is closed, then closes f.
+// Once the daemon has exited it never empties the log again, so what a
+// crashing daemon wrote last stays there to be read. The daemon
+// writes to its own copy of f with O_APPEND, so its next line lands at
+// the new end of the file, not past a hole. (Renaming the file would not
+// help: the daemon would keep writing to the renamed one.)
+func capLog(f *os.File, limit int64, interval time.Duration, stop, daemonDone <-chan struct{}) {
+	defer f.Close() //nolint:errcheck // nothing to do about it
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-daemonDone:
+			return
+		case <-tick.C:
+		}
+		select {
+		case <-daemonDone: // it may have ended while we waited
+			return
+		default:
+		}
+		info, err := f.Stat()
+		if err != nil || info.Size() <= limit {
+			continue
+		}
+		if err := f.Truncate(0); err == nil {
+			_, _ = fmt.Fprintf(f, "sandboxctl: %s: the log reached %d bytes and was emptied\n", time.Now().Format(time.RFC3339), info.Size())
+		}
+	}
 }
