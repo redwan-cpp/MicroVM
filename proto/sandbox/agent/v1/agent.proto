@@ -39,6 +39,27 @@ service AgentService {
   // from then on Exec runs in /work unless working_dir says otherwise.
   // Calling it again is fine: it changes nothing.
   rpc MountScratch(MountScratchRequest) returns (MountScratchResponse);
+
+  // PutFiles writes the run's input files under /work. It is accepted
+  // once per VM, only after MountScratch and only before the first Exec
+  // after it (commands run before MountScratch, as in the VM a snapshot
+  // is made from, do not count).
+  // Each file is created new (never over an existing one, never through
+  // a symbolic link); missing folders are made with mode 0755. The whole
+  // input fits in one message: at most 16 files, each at most 128 KiB,
+  // at most 512 KiB in all. Any bad name or limit fails the whole call
+  // with InvalidArgument naming the file; nothing is repaired.
+  rpc PutFiles(PutFilesRequest) returns (PutFilesResponse);
+
+  // GetFiles reads files back from /work after a command, in the order
+  // asked for. For each path it sends exactly one header and then, if
+  // the file was read, its bytes in chunks of at most 32 KiB. Only
+  // regular files on the scratch disk itself are read (not through a
+  // symbolic link, not on a file system mounted inside /work). A FIFO is
+  // opened without blocking and reported, never read; a device node or a
+  // socket cannot be opened (/work is nodev) and comes back as an error.
+  // The host checks everything it receives (docs/threat-model.md).
+  rpc GetFiles(GetFilesRequest) returns (stream GetFilesResponse);
 }
 
 // HealthRequest has no fields.
@@ -64,8 +85,9 @@ message ExecRequest {
 
   // env adds environment variables. The command never inherits the
   // agent's own environment: it starts with only PATH (the fixed one
-  // above), HOME=/root and LANG=C.UTF-8. env may override HOME and LANG but
-  // not PATH. Names must match [A-Za-z_][A-Za-z0-9_]*; at most 64 entries.
+  // above), HOME=/root, LANG=C.UTF-8, PYTHONUNBUFFERED=1 and
+  // PYTHONDONTWRITEBYTECODE=1. env may override all of them but PATH.
+  // Names must match [A-Za-z_][A-Za-z0-9_]*; at most 64 entries.
   map<string, string> env = 2;
 
   // working_dir is an absolute path in the guest. Empty means /work once
@@ -145,3 +167,80 @@ message MountScratchRequest {
 
 // MountScratchResponse has no fields.
 message MountScratchResponse {}
+
+// InputFile is one file for PutFiles.
+//
+// A path is relative to /work and "/"-separated: each component is made
+// of [A-Za-z0-9._-], at most 64 bytes, and is not "." or ".."; the whole
+// path is at most 200 bytes and 6 components. No two paths of one request
+// may be equal, and none may be a folder of another ("a" and "a/b").
+message InputFile {
+  // path names the file, for example "data/input.csv".
+  string path = 1;
+  // content is the file's bytes (at most 128 KiB).
+  bytes content = 2;
+  // executable makes the file mode 0755 instead of 0644.
+  bool executable = 3;
+}
+
+// PutFilesRequest carries every input file of a run.
+message PutFilesRequest {
+  // files are the files, at most 16.
+  repeated InputFile files = 1;
+}
+
+// PutFilesResponse has no fields.
+message PutFilesResponse {}
+
+// GetFilesRequest names the files to read back.
+message GetFilesRequest {
+  // paths follow InputFile.path's rules; at most 16.
+  repeated string paths = 1;
+  // max_file_bytes is the most of one file to send. 0 means the default
+  // of 1 MiB, which is also the maximum.
+  uint64 max_file_bytes = 2;
+  // max_total_bytes is the most of all files together. 0 means the
+  // default of 4 MiB, which is also the maximum.
+  uint64 max_total_bytes = 3;
+}
+
+// GetFilesResponse is one event of GetFiles.
+message GetFilesResponse {
+  // event is exactly one of the following.
+  oneof event {
+    // header starts the next path, in the order of the request.
+    FileHeader header = 1;
+    // data is the next chunk of the current file (at most 32 KiB).
+    bytes data = 2;
+  }
+}
+
+// FileStatus is what the agent found at a path.
+enum FileStatus {
+  // FILE_STATUS_UNSPECIFIED is never sent.
+  FILE_STATUS_UNSPECIFIED = 0;
+  // FILE_STATUS_OK: a regular file; its bytes follow.
+  FILE_STATUS_OK = 1;
+  // FILE_STATUS_MISSING: nothing is there.
+  FILE_STATUS_MISSING = 2;
+  // FILE_STATUS_NOT_REGULAR: a folder, a symbolic link, a FIFO, or
+  // something on another file system: not read. Any other special file
+  // (a device node, a UNIX socket) cannot be opened and comes back as
+  // FILE_STATUS_ERROR with the open error.
+  FILE_STATUS_NOT_REGULAR = 3;
+  // FILE_STATUS_ERROR: it could not be read; error says why.
+  FILE_STATUS_ERROR = 4;
+}
+
+// FileHeader describes one requested path.
+message FileHeader {
+  // path is the requested path, exactly as asked.
+  string path = 1;
+  // status is what the agent found.
+  FileStatus status = 2;
+  // size is the file's size in bytes when the agent opened it. With
+  // FILE_STATUS_OK, min(size, what the caps leave) bytes follow.
+  uint64 size = 3;
+  // error says why, for FILE_STATUS_ERROR.
+  string error = 4;
+}

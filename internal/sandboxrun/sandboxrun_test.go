@@ -66,6 +66,21 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 	case "failed":
 		state(daemonv1.RunState_RUN_STATE_PENDING)
 		return result(&daemonv1.RunResult{Outcome: daemonv1.Outcome_OUTCOME_FAILED, Error: "restore: no snapshot"})
+	case "files":
+		state(daemonv1.RunState_RUN_STATE_PENDING)
+		file := func(i uint32, p string) {
+			_ = stream.Send(&daemonv1.RunResponse{Event: &daemonv1.RunResponse_File{File: &daemonv1.FileChunk{Index: i, Path: "x", Data: []byte(p)}}})
+		}
+		file(0, "hel")
+		file(0, "lo")
+		file(1, "0123456789")   // more than the 8-byte cap the request asked for
+		file(9, "nobody asked") // an index out of range is dropped
+		return result(&daemonv1.RunResult{Outcome: daemonv1.Outcome_OUTCOME_EXITED, Exited: true, Files: []*daemonv1.OutputFile{
+			{Path: "a", Status: daemonv1.FileStatus_FILE_STATUS_RETURNED, SizeBytes: 5, Sha256: "ab"},
+			{Path: "b", Status: daemonv1.FileStatus_FILE_STATUS_TRUNCATED, SizeBytes: 8, ReportedSizeBytes: 10},
+			{Path: "c", Status: daemonv1.FileStatus_FILE_STATUS_MISSING},
+			// d: no status at all
+		}})
 	case "vanish":
 		state(daemonv1.RunState_RUN_STATE_PENDING)
 		return nil // the stream ends without a result
@@ -309,5 +324,57 @@ func TestConnectFindsADaemonThatStartsLater(t *testing.T) {
 	}
 	if time.Since(deadline.Add(-5*time.Second)) > 3*time.Second {
 		t.Errorf("finding the daemon took %v", time.Since(deadline.Add(-5*time.Second)))
+	}
+}
+
+func TestRunWithFiles(t *testing.T) {
+	f := &fakeDaemon{}
+	r := serve(t, f)
+	res, err := r.Run(t.Context(), Request{Argv: []string{"files"}, Files: []File{{Path: "in.csv", Content: []byte("1,2"), Executable: true}},
+		Outputs: []string{"a", "b", "c", "d"}, MaxFileBytes: 8, MaxFilesBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := f.request()
+	if len(req.GetInputFiles()) != 1 || !req.GetInputFiles()[0].GetExecutable() || len(req.GetOutputPaths()) != 4 ||
+		req.GetMaxOutputFileBytes() != 8 || req.GetMaxOutputFilesBytes() != 100 {
+		t.Errorf("the request: %v", req)
+	}
+	want := []struct {
+		status, data string
+	}{{FileReturned, "hello"}, {FileTruncated, "01234567"}, {FileMissing, ""}, {FileError, ""}}
+	if len(res.Files) != 4 {
+		t.Fatalf("%d files", len(res.Files))
+	}
+	for i, w := range want {
+		if res.Files[i].Status != w.status || string(res.Files[i].Data) != w.data {
+			t.Errorf("%s: %s %q, want %s %q", res.Files[i].Path, res.Files[i].Status, res.Files[i].Data, w.status, w.data)
+		}
+	}
+	if res.Files[2].Data != nil {
+		t.Error("a missing file has data")
+	}
+	if _, err := r.Run(t.Context(), Request{Argv: []string{"files"}, MaxFileBytes: 2 << 20}); err == nil {
+		t.Error("a per-file cap above the maximum was sent")
+	}
+}
+
+// TestStatusFindsAWrappedStatus: a status wrapped in other errors is
+// found whole, with its own message, not the wrapped text.
+func TestStatusFindsAWrappedStatus(t *testing.T) {
+	inner := status.Error(codes.Unavailable, "connection error: dial unix /run/user/1000/sandboxd/sandboxd.sock: no such file or directory")
+	wrapped := &Error{RunID: "r-00000000000000aa", Err: &causeError{cause: context.DeadlineExceeded, err: inner}}
+	st, ok := Status(wrapped)
+	if !ok || st.Code() != codes.Unavailable || !strings.HasPrefix(st.Message(), "connection error:") {
+		t.Errorf("Status = %v, %v", st, ok)
+	}
+	if !errors.Is(wrapped, context.DeadlineExceeded) {
+		t.Error("the cause is lost")
+	}
+	if got := wrapped.Error(); !strings.Contains(got, "context deadline exceeded: connection error") {
+		t.Errorf("Error() = %q", got)
+	}
+	if _, ok := Status(errors.New("plain")); ok {
+		t.Error("a plain error has a status")
 	}
 }

@@ -30,12 +30,13 @@ New rows get added as you reach new topics.
 | A shared textbook: photocopy only the page you scribble on | Copy-on-write | 09 |
 | A guard who takes your keycard and locks you in before work | Jailer | 10 |
 | An intercom between the mini-office and the control room | vsock | 08 |
-| The phone line to the outside world | Network | 13 |
-| A call-blocking list | Firewall | 14 |
+| The phone line to the outside world | Network | 14 |
+| A call-blocking list | Firewall | 15 |
 | The control-room operator | `sandboxd` | 11 |
 | The request form | `sandboxctl` | 11 |
 | The assistant inside the mini-office | `sandbox-agent` | 08 |
-| The rental contract | Policy | 12 |
+| The rental contract | Policy | 13 |
+| The pass-through hatch for named papers | Files in and out | 12 |
 | The logbook | Audit log | 11 |
 </details>
 
@@ -57,12 +58,13 @@ New rows get added as you reach new topics.
 4. [03 · The terminal](03-the-terminal.md): typing commands
 5. [04 · Containers vs virtual machines](04-containers-vs-vms.md): the core idea of the project
 
-**Then the project** (docs 05–18), written week by week as the code gets built. The [build plan](../build-plan.md) lists them. So far:
+**Then the project** (docs 05–19), written week by week as the code gets built. The [build plan](../build-plan.md) lists them. So far:
 6. [06 · Firecracker and its API](06-firecracker-api.md): four requests turn an empty program into a running VM
 7. [08 · The guest agent and vsock](08-guest-vsock-agent.md): commands in, output out, and why the host trusts nothing it hears
 8. [09 · Snapshots and copy-on-write](09-snapshots-and-cow.md): save a booted VM once, restore it in milliseconds, and de-twin every clone
 9. [10 · The jailer](10-the-jailer.md): chroot, UID drop and cgroups around each Firecracker, and why nothing is built as root
 10. [11 · The daemon and the life of one run](11-the-daemon-and-a-run.md): the socket, the state machine, `/work`, the hash-chained audit log, and the demo page (`make demo-ui`)
+11. [12 · Files into and out of a run](12-files-in-and-out.md): named files through a counted hatch, and why a file's status is only the guest's word
 
 Docs 05 (KVM) and 07 (reading Go code) come in a separate docs pass.
 

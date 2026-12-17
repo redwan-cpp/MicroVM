@@ -1,0 +1,33 @@
+# guest/packages-x86_64.lock: the Alpine packages added to the x86_64 guest image.
+# Written by scripts/lock-guest-packages.sh; do not edit by hand. guest/build-rootfs.sh
+# downloads each file and checks its SHA-256 and size on every build.
+#
+# generated: 2026-12-13
+# command:   scripts/lock-guest-packages.sh x86_64
+# mirror:    https://dl-cdn.alpinelinux.org/alpine
+# branch:    v3.24
+# arch:      x86_64
+# base:      alpine-minirootfs-3.24.4-x86_64.tar.gz (packages it already has are not listed)
+# requested: python3 python3-pyc bash
+# resolver:  apk-tools-static 3.0.12-r0; index and package signatures checked
+#
+# sha256 size file repository
+ce83be6d0bd10584a53c3a5868cc1595ce5f0f8e0b621f8f7f70b6144e521fc9 22172 ncurses-terminfo-base-6.6_p20260516-r0.apk main
+cf8caa8a88bc4ce9d9e395567fefaf9ef7fbd55c50ae6155b35c1b58f3755023 159438 libncursesw-6.6_p20260516-r0.apk main
+766911ecb986a6c5cf0841a6b556cd1e9dbbf22b3559726de32416486cd15c81 127194 readline-8.3.3-r1.apk main
+4ad962f26fb3c68365171233fe61e3c51bbee1cab35e8dc661198233daeab0dd 480961 bash-5.3.9-r1.apk main
+3779d8b0dfac33f82fd4ca0749318066e6beabe77cd788aa2d9f502e74a87b07 65235 libexpat-2.11.0-r0.apk main
+2737e2b23ed08d4911ee62cd0163b5f4bf0379cacf4dc35b23a00209584c98fd 35467 libbz2-1.0.8-r6.apk main
+b20cb6ad84888133688e3b90e3bf10dcb11d2264e74465bcda9b728f2ffacbe4 22833 libffi-3.8.3-r0.apk main
+5cd1ac132a17db86562fa5858331739d54e07186981595dd7e878e25f9f7af2c 120375 xz-libs-5.8.5-r0.apk main
+393dcd32629f06d7d85409c272d142d0c082772d10b87ef55ee82f47de3be637 80348 libgcc-15.2.0-r5.apk main
+14c987b556f5385a5db18376e788c75f37d85321b8dc1920d926ea7daac1d6f6 961295 libstdc++-15.2.0-r5.apk main
+1278f374bbc8b4aad674244458cca5fc63e0780a921138eef400d5db64381a31 78803 mpdecimal-4.0.1-r0.apk main
+057be8b1b788580f4cb72c382a6dcc03467d15bd69700f32192bd709e7a57a12 5563 libpanelw-6.6_p20260516-r0.apk main
+af2609a06b57442f410b6e49d8037243d6fd4a5d9810449ba29f7f00383217a9 891644 sqlite-libs-3.54.1-r0.apk main
+3dc2d992ef64c95061ce07b0c555dcedfeb422360f08d65bec919e59bdcaa5d6 8615590 python3-3.14.11-r0.apk main
+3278ccba30b241168ca4ab93c919be805411b918fdc062f06d3684d12dc33ae3 31902 gdbm-1.26-r0.apk main
+9437bd9e653be9a8ee3c2373175438c431c181563c5bb08845da6d705a26a466 7189 python3-ndbm-3.14.11-r0.apk main
+1906b02879e4be11816c114b7416ccbfeddb238aa389dc849be28a3811e9876c 4651471 python3-pycache-pyc0-3.14.11-r0.apk main
+4c5dc09b9d1331df7516ecdd96beecdbab7cbb7e4c721f32ef9d91059fb3cf60 1267 pyc-3.14.11-r0.apk main
+74c1f91332eeccdcc34639ac0e5b4f807216f56ccbd69db677bf6b733cec5373 1326 python3-pyc-3.14.11-r0.apk main

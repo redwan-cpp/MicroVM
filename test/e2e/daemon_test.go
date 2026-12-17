@@ -90,6 +90,7 @@ type runResult struct {
 	result         *daemonv1.RunResult
 	stdout, stderr string
 	states         []*daemonv1.StateChange
+	files          map[uint32][]byte // returned files, by index in output_paths
 }
 
 // runOne runs req to its end.
@@ -121,6 +122,11 @@ func runOne(ctx context.Context, client daemonv1.SandboxServiceClient, req *daem
 			errOut.Write(ev.Stderr)
 		case *daemonv1.RunResponse_Result:
 			r.result = ev.Result
+		case *daemonv1.RunResponse_File:
+			if r.files == nil {
+				r.files = map[uint32][]byte{}
+			}
+			r.files[ev.File.GetIndex()] = append(r.files[ev.File.GetIndex()], ev.File.GetData()...)
 		}
 	}
 }

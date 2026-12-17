@@ -3,6 +3,7 @@
 // the daemon's Unix socket.
 //
 //	sandboxctl run [flags] -- CMD ARGS...   run CMD in a fresh microVM
+//	  (--put LOCAL[:REMOTE] and --get REMOTE[:LOCAL] copy files in and out)
 //	sandboxctl ps [--all] [RUN_ID]          active (and recent) runs
 //	sandboxctl logs RUN_ID                  the output kept of a run
 //	sandboxctl audit verify                 check the audit log's hash chain

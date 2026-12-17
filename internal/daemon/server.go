@@ -9,7 +9,12 @@
 //	PENDING    accepted; wait for a free slot (at most MaxConcurrent run)
 //	RESTORING  clone.Restore: a new clone of the class's base snapshot
 //	MOUNTING   its own scratch disk at /work (2 s deadline)
+//	PUTTING_FILES  only with input files or output paths: write the
+//	           input files under /work (10 s deadline)
 //	RUNNING    the command; its output streams to the caller as it comes
+//	GETTING_FILES  only with output paths, and only if the command
+//	           EXITED: read them back (10 s deadline); their bytes go to
+//	           the caller only, never to Logs or the registry
 //	STOPPING   Destroy the clone, then write the audit record
 //	DONE       (or FAILED) reported to the caller, last
 //
@@ -21,6 +26,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +71,8 @@ var (
 // VM is one restored clone, as the daemon uses it. *clone.Clone is one.
 type VM interface {
 	MountScratch(ctx context.Context) error
+	PutFiles(ctx context.Context, files []*agentv1.InputFile) error
+	GetFiles(ctx context.Context, paths []string, maxFile, maxTotal uint64, onFile func(int, []byte)) ([]agentclient.File, error)
 	Exec(ctx context.Context, req *agentv1.ExecRequest, stdout, stderr io.Writer) (clone.ExecResult, error)
 	Timings() clone.Timings
 	Version() *snapshot.Version
@@ -226,7 +235,14 @@ type runPlan struct {
 	class   snapshot.Class
 	timeout time.Duration
 	exec    *agentv1.ExecRequest
+	files   []*agentv1.InputFile // input files
+	outputs []string             // output paths
+	maxFile uint64               // per returned file
+	maxAll  uint64               // all returned files
 }
+
+// withFiles reports whether the run uses the file calls at all.
+func (p *runPlan) withFiles() bool { return len(p.files) > 0 || len(p.outputs) > 0 }
 
 // validate checks req and returns what to run. Every error is a gRPC
 // status: InvalidArgument for a bad request, FailedPrecondition for a
@@ -266,7 +282,34 @@ func (s *Server) validate(req *daemonv1.RunRequest) (*runPlan, error) {
 	if err := CheckClient(req.GetClient()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	return &runPlan{class: class, timeout: timeout, exec: exec}, nil
+	plan := &runPlan{class: class, timeout: timeout, exec: exec}
+	if err := checkFiles(req, plan); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return plan, nil
+}
+
+// checkFiles checks a request's input files, output paths and caps with
+// the agent's own rules (agent.CheckInputFiles, agent.CheckGetFiles), and
+// the one budget the files share with stdin, and puts them in plan. The
+// daemon is the authority on every limit; agentclient and the agent check
+// again.
+func checkFiles(req *daemonv1.RunRequest, plan *runPlan) error {
+	for _, f := range req.GetInputFiles() {
+		plan.files = append(plan.files, &agentv1.InputFile{Path: f.GetPath(), Content: f.GetContent(), Executable: f.GetExecutable()})
+	}
+	if err := agent.CheckInputFiles(plan.files); err != nil {
+		return err
+	}
+	if n := len(req.GetStdin()) + agent.InputBytes(plan.files); n > agent.MaxRunInput {
+		return fmt.Errorf("stdin and the input files are %d bytes together; at most %d (960 KiB) are allowed", n, agent.MaxRunInput)
+	}
+	plan.outputs = req.GetOutputPaths()
+	var err error
+	plan.maxFile, plan.maxAll, err = agent.CheckGetFiles(&agentv1.GetFilesRequest{
+		Paths: plan.outputs, MaxFileBytes: req.GetMaxOutputFileBytes(), MaxTotalBytes: req.GetMaxOutputFilesBytes(),
+	})
+	return err
 }
 
 // admit accepts a run (or says why not), registers it in PENDING and
@@ -316,7 +359,11 @@ type span struct {
 	restored    bool
 	queued      time.Duration
 	mount       time.Duration
+	putFiles    time.Duration
 	exec        time.Duration
+	getFiles    time.Duration
+	files       []agentclient.File // the output paths' statuses, once known
+	ran         bool               // the command was started
 	destroy     time.Duration
 	destroyErr  error
 	slotRetired bool
@@ -386,8 +433,21 @@ func (s *Server) execute(ctx context.Context, e *runEntry, req *daemonv1.RunRequ
 	sp.mount = time.Since(began)
 	if err != nil {
 		sp.verdict = run.Failure(s.because(ctx, fmt.Errorf("mount the scratch disk: %w", err)))
-	} else {
+	} else if plan.withFiles() {
+		// PUTTING_FILES, also with no input files: an old agent answers
+		// Unimplemented here, before the command runs, rather than after
+		// it, when its output paths could not be read.
+		s.to(e, run.PuttingFiles, "")
+		began = time.Now()
+		err = vm.PutFiles(ctx, plan.files)
+		sp.putFiles = time.Since(began)
+		if err != nil {
+			sp.verdict = run.Failure(s.because(ctx, putFilesError(err)))
+		}
+	}
+	if err == nil {
 		s.to(e, run.Running, "")
+		sp.ran = true
 		began = time.Now()
 		// agentclient enforces the timeout (plus its grace) itself; this
 		// deadline is only the outer bound it requires.
@@ -399,6 +459,9 @@ func (s *Server) execute(ctx context.Context, e *runEntry, req *daemonv1.RunRequ
 			err = s.because(ctx, err)
 		}
 		sp.verdict = run.Judge(res.Result, err)
+		if len(plan.outputs) > 0 && sp.verdict.Outcome == run.Exited {
+			s.getFiles(ctx, e, vm, plan, &sp)
+		}
 	}
 
 	// STOPPING: destroy the clone. Destroy takes no context: it must run
@@ -410,6 +473,72 @@ func (s *Server) execute(ctx context.Context, e *runEntry, req *daemonv1.RunRequ
 	sp.destroy = time.Since(began)
 	s.releaseSlot(e, slot, &sp)
 	s.finish(e, req, &sp)
+}
+
+// errOldAgent replaces an Unimplemented answer to PutFiles.
+var errOldAgent = errors.New("this snapshot's agent is too old for files; run make snapshots")
+
+// putFilesError is the run's error for a failed PutFiles.
+func putFilesError(err error) error {
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("put files: %w", errOldAgent)
+	}
+	return fmt.Errorf("put files: %w", err)
+}
+
+// getFiles is GETTING_FILES: it reads the output paths back and passes
+// each file whole, in chunks, to the caller's event queue, and only
+// there. A failure is reported per path; the run keeps its outcome.
+func (s *Server) getFiles(ctx context.Context, e *runEntry, vm VM, plan *runPlan, sp *span) {
+	s.to(e, run.GettingFiles, "")
+	began := time.Now()
+	files, err := vm.GetFiles(ctx, plan.outputs, plan.maxFile, plan.maxAll, func(i int, data []byte) {
+		pushFile(e, uint32(i), plan.outputs[i], data) //nolint:gosec // G115: at most 16 paths
+	})
+	sp.getFiles = time.Since(began)
+	if len(files) != len(plan.outputs) { // only for a request agentclient refused; validate made that impossible
+		files = notCollected(plan.outputs, "the daemon could not ask for it")
+	}
+	sp.files = files
+	if err != nil {
+		s.cfg.Logger.Printf("run %s: get files: %s", e.id, clean(s.because(ctx, err).Error()))
+	}
+}
+
+// pushFile sends one returned file to the caller as FileChunk events of
+// at most agent.MaxChunk bytes. An empty file still gets one, so the
+// caller sees it.
+func pushFile(e *runEntry, index uint32, path string, data []byte) {
+	for first := true; first || len(data) > 0; first = false {
+		n := min(len(data), agent.MaxChunk)
+		e.events.push(&daemonv1.RunResponse{Event: &daemonv1.RunResponse_File{File: &daemonv1.FileChunk{
+			Index: index, Path: path, Data: slices.Clone(data[:n]),
+		}}})
+		data = data[n:]
+	}
+}
+
+// notCollected gives every path the status NOT_COLLECTED, because of why.
+func notCollected(paths []string, why string) []agentclient.File {
+	out := make([]agentclient.File, len(paths))
+	for i, p := range paths {
+		out[i] = agentclient.File{Path: p, Status: agentclient.FileNotCollected, Detail: why}
+	}
+	return out
+}
+
+// whyNotCollected says why the output paths of a run with verdict v were
+// not read back.
+func whyNotCollected(v run.Verdict, ran bool) string {
+	switch {
+	case v.Outcome == run.TimedOut:
+		return "not collected: the command timed out"
+	case v.Outcome == run.OutputTruncated:
+		return "not collected: the command's output reached its cap and the command was stopped"
+	case !ran:
+		return "not collected: the run failed before the command ran"
+	}
+	return "not collected: the run failed"
 }
 
 // because adds the reason a run was cancelled to err.
@@ -445,6 +574,9 @@ func (s *Server) finish(e *runEntry, req *daemonv1.RunRequest, sp *span) {
 	if v.Outcome == run.FailedOutcome {
 		final = run.Failed
 	}
+	if len(req.GetOutputPaths()) > 0 && sp.files == nil {
+		sp.files = notCollected(req.GetOutputPaths(), whyNotCollected(sp.verdict, sp.ran))
+	}
 	total := time.Since(e.machine.Created())
 	timings := s.timings(sp, total)
 
@@ -475,6 +607,9 @@ func (s *Server) finish(e *runEntry, req *daemonv1.RunRequest, sp *span) {
 		res.ExitCode, res.Signal = int32(v.ExitCode), int32(v.Signal) //nolint:gosec // G115: agentclient checked -1..255 and 0..64
 	}
 	res.Error = errorText(v.Err, sp.destroyErr)
+	for _, f := range sp.files {
+		res.Files = append(res.Files, fileToProto(f))
+	}
 
 	s.to(e, final, res.GetError())
 	s.runs.finish(e, res)
@@ -515,6 +650,8 @@ func (s *Server) timings(sp *span, total time.Duration) *daemonv1.Timings {
 		RestoreUs:      micros(r.Total),
 		MountUs:        micros(sp.mount),
 		ExecUs:         micros(sp.exec),
+		PutFilesUs:     micros(sp.putFiles),
+		GetFilesUs:     micros(sp.getFiles),
 		DestroyUs:      micros(sp.destroy),
 		TotalUs:        micros(total),
 	}
@@ -546,8 +683,21 @@ func (s *Server) record(e *runEntry, req *daemonv1.RunRequest, sp *span, v run.V
 			Queued: t.GetQueuedUs(), Prepare: t.GetPrepareUs(), Scratch: t.GetScratchUs(),
 			ProcessStart: t.GetProcessStartUs(), LoadSnapshot: t.GetLoadSnapshotUs(), AgentReady: t.GetAgentReadyUs(),
 			DeTwin: t.GetDeTwinUs(), Restore: t.GetRestoreUs(), Mount: t.GetMountUs(), Exec: t.GetExecUs(),
-			Destroy: t.GetDestroyUs(), Total: t.GetTotalUs(),
+			Destroy: t.GetDestroyUs(), Total: t.GetTotalUs(), PutFiles: t.GetPutFilesUs(), GetFiles: t.GetGetFilesUs(),
 		},
+	}
+	// The files: names, sizes and the host's own SHA-256 of the bytes it
+	// sent and received, never their contents.
+	for _, f := range req.GetInputFiles() {
+		sum := sha256.Sum256(f.GetContent())
+		r.FilesIn = append(r.FilesIn, audit.FileIn{
+			Path: f.GetPath(), Size: len(f.GetContent()), SHA256: hex.EncodeToString(sum[:]), Executable: f.GetExecutable(),
+		})
+	}
+	for _, f := range sp.files {
+		r.FilesOut = append(r.FilesOut, audit.FileOut{
+			Path: f.Path, Status: f.Status.String(), Size: f.Size, SHA256: f.SHA256, Detail: clean(f.Detail),
+		})
 	}
 	for name := range req.GetEnv() {
 		r.EnvNames = append(r.EnvNames, name)

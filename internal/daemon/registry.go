@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redwan-cpp/MicroVM/internal/agentclient"
 	daemonv1 "github.com/redwan-cpp/MicroVM/internal/gen/sandbox/daemon/v1"
 	"github.com/redwan-cpp/MicroVM/internal/run"
 )
@@ -313,6 +314,9 @@ var stateProto = map[run.State]daemonv1.RunState{
 	run.Stopping:  daemonv1.RunState_RUN_STATE_STOPPING,
 	run.Done:      daemonv1.RunState_RUN_STATE_DONE,
 	run.Failed:    daemonv1.RunState_RUN_STATE_FAILED,
+
+	run.PuttingFiles: daemonv1.RunState_RUN_STATE_PUTTING_FILES,
+	run.GettingFiles: daemonv1.RunState_RUN_STATE_GETTING_FILES,
 }
 
 func stateToProto(s run.State) daemonv1.RunState { return stateProto[s] }
@@ -325,6 +329,30 @@ var outcomeProto = map[run.Outcome]daemonv1.Outcome{
 }
 
 func outcomeToProto(o run.Outcome) daemonv1.Outcome { return outcomeProto[o] }
+
+var fileStatusProto = map[agentclient.FileStatus]daemonv1.FileStatus{
+	agentclient.FileReturned:     daemonv1.FileStatus_FILE_STATUS_RETURNED,
+	agentclient.FileTruncated:    daemonv1.FileStatus_FILE_STATUS_TRUNCATED,
+	agentclient.FileMissing:      daemonv1.FileStatus_FILE_STATUS_MISSING,
+	agentclient.FileNotRegular:   daemonv1.FileStatus_FILE_STATUS_NOT_REGULAR,
+	agentclient.FileNotCollected: daemonv1.FileStatus_FILE_STATUS_NOT_COLLECTED,
+	agentclient.FileError:        daemonv1.FileStatus_FILE_STATUS_ERROR,
+}
+
+// fileToProto is one output path's status for the result: names, sizes
+// and hashes only, never bytes, so it may be kept in the registry. The
+// agent's text is cleaned.
+func fileToProto(f agentclient.File) *daemonv1.OutputFile {
+	return &daemonv1.OutputFile{
+		Path:              f.Path,
+		Status:            fileStatusProto[f.Status],
+		SizeBytes:         f.Size,
+		ReportedSizeBytes: f.ReportedSize,
+		Sha256:            f.SHA256,
+		Detail:            clean(f.Detail),
+		AgentError:        clean(f.AgentError),
+	}
+}
 
 func transitionToProto(id string, t run.Transition) *daemonv1.StateChange {
 	return &daemonv1.StateChange{State: stateToProto(t.State), At: timestamp(t.At), Detail: t.Detail, RunId: id}

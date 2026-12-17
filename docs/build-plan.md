@@ -11,6 +11,10 @@ Tick items as they land. Each week ends with a commit, this file updated, and a 
 
 > **Scope change 2026-12-09, requested by the user:** an AI agent that runs the code it writes in the sandbox, for a demo to the instructor. It is [week 4c](#week-4c-ai-agents-in-the-sandbox-scope-change) below, in two PRs; it comes before week 5, with its hours logged.
 
+> **Scope change 2026-12-10, requested by the user:** Python and files for the agent ([week 4d](#week-4d-python-and-files) below, two PRs), before week 5; `sandboxctl ask` moves to a later PR.
+
+> **Scope change 2026-12-16, requested by the user:** the release-gate demonstration from the user's [development plan](development-plan.md) (Dec 13 to 27, freeze Dec 23), "a local security review before software ships". It is [week 4e](#week-4e-the-release-gate-demonstration-scope-change) below, on branch `release-gate` (from `agent-integration`), with its hours logged.
+
 ## Milestones
 
 | Week | Milestone | Done when | Tag |
@@ -123,23 +127,61 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 - [x] [docs/agents.md](agents.md), [ADR-0009](adr/0009-agent-integration.md), threat model boundary 6 and T14, README, CHANGELOG
 - [ ] **On the user's Mac:** `scripts/macos/mcp.sh --check`, then a Claude Code session with the page open (not yet run; needs the user's Mac and Claude Code)
 
-**PR 2, `agent-integration-2` (after the demo):** `sandboxctl ask` (our own agent with an API key) and `scripts/macos/ask.sh`; the Python image through a per-arch lockfile (ADR-0004 amendment); `make demo-agent`; `ask --dry-run`.
+**PR 2, `agent-integration-2` (after the demo):** superseded on 2026-12-10 by [week 4d](#week-4d-python-and-files): Python and files come first; `sandboxctl ask` (our own agent with an API key), `scripts/macos/ask.sh`, `make demo-agent` and `ask --dry-run` move to a later PR 3.
+
+### Week 4d: Python and files
+
+Requested by the user on 2026-12-10 ("Python + files") after the Mac demo of PR 1: an agent that can only run BusyBox shell does little real work. Planned in `.claude/plans/pr2-python-and-files.md` (revision 2, approved by the architect on 2026-12-13), in two PRs, each stacked on the one before.
+
+**Part A, branch `guest-python`** (from `agent-integration`), built on the Linux desktop:
+- [x] Python 3.14 (most of the standard library, precompiled modules; `/dev/shm` for `multiprocessing`; no time-zone database, so not `zoneinfo`) and bash 5 in the guest from 19 Alpine v3.24 `main` packages per architecture, pinned in `guest/packages-x86_64.lock` and `guest/packages-aarch64.lock` by `scripts/lock-guest-packages.sh` (pinned `apk-tools-static`, Alpine's signatures checked against the minirootfs's keys); Alpine 3.24's `.apk` files are still the classic format, so `tar` unpacks them
+- [x] `guest/build-rootfs.sh`: download once, size and SHA-256 checked on every build, unpacked without install scripts; build checks (`python3` and `bash` for the target architecture, no package control files, modification times kept through `mkfs.ext4 -d`); image 112 MiB with at least 20% free; the aarch64 image still builds on x86_64
+- [x] `PYTHONUNBUFFERED=1` and `PYTHONDONTWRITEBYTECODE=1` for every command; `sandbox_run` runs `bash -c` and its description says what is installed
+- [x] `ManifestFormat` 3 → 4 (an old store says "run make snapshots"); the "newer format" test uses `ManifestFormat + 1`
+- [x] Tests: the lockfile and the build checks (`guest/build_test.go`); `make e2e` (`TestPythonAndBash`: versions, the standard library, modules loaded from their `.pyc`, the environment, output kept past a timeout, bash arrays and `[[ ]]`, timings; `TestAArch64ImageBuildsHere`; Python and bash through the MCP tool)
+- [x] PR 1 review follow-ups: the `Pdeathsig` comment; the autostart log capped during a session; one `tools/list` answer worked out at a time while the daemon hangs; "sandboxd is not running" for the model instead of gRPC's message with the socket path. (The Mac scripts' default `--ref` waits until PR 1 is merged.)
+- [x] ADR-0004 amendment (the decision, the trust statement, the `.apk` format), [docs/agents.md](agents.md), README, CHANGELOG, [docs/macos.md](macos.md)
+- [ ] **Jailer mode with Python** (the user's root run of `make e2e-jailer`, after Part A and again after Part B): Python's file reads go through the host page cache, charged to the clone's cgroup
+- [ ] **On the Mac:** `scripts/macos/setup.sh --ref guest-python` (the aarch64 packages downloaded and checked in the Lima VM), `scripts/macos/vm.sh make e2e`; Python on aarch64 in the nested VM: `python3 -c pass`, the standard-library imports and a 1-million-iteration loop in a restored small clone; the image's size and free space there
+
+**Part B, branch `run-files`** (from `guest-python`): files into and out of a run, built on the Linux desktop.
+- [x] `PutFiles` (unary, once, after `MountScratch`, before the first command after it) and `GetFiles` (server-streamed, 32 KiB pieces) in the agent, through `openat2` beneath `/work`, never through a link, never blocking on a FIFO, never across a mount; `agentclient` checks every header and byte against its own caps (hostile-guest tests: extra bytes, unasked paths, duplicates, huge sizes, a hang, an oversized message, cancellation)
+- [x] The daemon: `input_files`, `output_paths` and the output caps on `RunRequest` (one 960 KiB budget with stdin, the same limits at every layer); states `PUTTING_FILES` and `GETTING_FILES` (additive); `FileChunk` events in the `Run` stream only (never in `Logs` or the registry); per-path statuses from a fixed host vocabulary, labelled guest-reported; `put_files_us` and `get_files_us`; `files_in` and `files_out` in the audit record with the host's SHA-256; "this snapshot's agent is too old for files" for an old agent; `ManifestFormat` 4 → 5
+- [x] `sandboxrun` and the MCP tool's `files` and `outputs` (the result within 64 KiB, the MCP line limit derived from the largest input, about 3.8 MiB, with a test that sends it); the Part A review's wrapped-status fix (`sandboxrun.Status`); `sandboxctl run --put/--get/--force`; `sandboxctl ps RUN_ID` lists the files; the demo page knows the two states
+- [x] `make e2e` (`TestFilesInAndOut`: a Python script and a CSV in, a JSON report out; files at the limits; an executable in a nested folder; links, FIFOs and folders; a timeout collects nothing; a GetFiles failure keeps the exit code; the audit record and its chain; nothing left; and the same round trip through `sandboxctl mcp` in `TestMCPWithARealDaemon`)
+- [x] [ADR-0010](adr/0010-files-into-and-out-of-a-run.md) (amends ADR-0009 decisions 2 and 4 and T14), the threat model, [learning doc 12](learn/12-files-in-and-out.md), [docs/agents.md](agents.md) with two worked examples, README, CHANGELOG, [docs/macos.md](macos.md)
+- [ ] **Jailer mode with files** (the user's root run of `make e2e-jailer`)
+- [ ] **On the Mac:** `scripts/macos/setup.sh --ref run-files` (the store's format is now 5), then a round trip with files through `scripts/macos/mcp.sh` and a Claude Code session
+
+Upgrading to Part B: run `make guest snapshots` once (on a Mac, `scripts/macos/setup.sh`); a store built before says "run make snapshots".
+
+### Week 4e: the release-gate demonstration (scope change)
+
+Requested by the user on 2026-12-16 ("Build it from the plan"). The specification is the user's plan, copied verbatim as [docs/development-plan.md](development-plan.md); the build plan is `.claude/plans/release-gate.md` (revision 2, approved by the architect). The plan describes a prototype as existing; it did not exist, so this builds it. Branch `release-gate`, from `agent-integration`: **merge `agent-integration` first, then `release-gate`.** Python, standard library, 3.9 ([ADR-0012](adr/0012-release-gate-driver-in-python.md)); threat model T15. No Go changes.
+- [x] Four reviewed billing candidates (`research/billing/`), the policy and its digest, the strict evidence parser, the decision rules
+- [x] The MCP client, the single review (`make review`), the redacted report, `--json`, exit codes 0/1/2/64/130
+- [x] The walkthrough with scripted advice (`make review-demo`), the comparison page (`make review-page`), the simulated release step (`make release`)
+- [x] Optional live advice through Claude Code (`--agent`): no tools, no MCP servers, `--safe-mode` (no CLAUDE.md, hooks or plugins), a scripted fallback on any failure; Claude Code's own request context still goes along; unverified with a real account
+- [x] Offline tests (`make review-test`, also in Python 3.9) and the live failure rehearsal on Linux ([docs/security-demo.md](security-demo.md))
+- [ ] **On the user's Mac:** `scripts/macos/mcp.sh --check`, the four single reviews, the walkthrough, the page in a Mac browser, the release step, `MICROVM_LIVE=1 make review-test` (pending; the commands are in [docs/security-demo.md](security-demo.md))
+- [ ] **On the user's Mac, with their Claude account:** one `--agent` walkthrough (pending; may consume account usage)
+- [ ] The presentation to one person who does not code, and the recording (Dec 24 to 25, the user's)
 
 ### Week 5: policy
 - [ ] Policy schema v1 (YAML, deny by default), validation with clear errors
 - [ ] Size classes, cgroup CPU and memory limits, timeout, output cap, pid limit
-- [ ] Learning doc 12 (policies)
+- [ ] Learning doc 13 (policies; was 12 before week 4d took that number)
 
 ### Week 6: networking, part 1
 - [ ] Network namespace per clone, `tap0`, veth pair
 - [ ] Default: no route, plus an nftables drop
-- [ ] Learning docs 13 (networking from zero) and 14 (Linux networking: tap, netns, veth, nftables)
+- [ ] Learning docs 14 (networking from zero) and 15 (Linux networking: tap, netns, veth, nftables)
 
 ### Week 7: networking, part 2, and robustness
 - [ ] Egress allowlist: hostnames resolved on the host and pinned to IPs
 - [ ] Reconciler: remove orphaned chroots, taps, cgroups and rules when the daemon starts
 - [ ] `sandboxd.toml` config and systemd unit
-- [ ] Learning doc 15 (crash recovery and cleanup)
+- [ ] Learning doc 16 (crash recovery and cleanup)
 
 ### Week 8: **Demo 2**
 - [ ] Demo script: network off by default, allowlist policy, limits visible in the guest
@@ -148,16 +190,16 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 ### Week 9: **Escape suite**
 - [ ] `tests/escape/` pytest suite covering every category in the threat model
 - [ ] Fix what it finds; threat model v1
-- [ ] Tag `v0.3.0`; learning doc 16 (threat models and escape tests)
+- [ ] Tag `v0.3.0`; learning doc 17 (threat models and escape tests)
 
 ### Week 10: **Benchmarks**
 - [ ] `bench/restore.py`: p50/p99 with a per-phase breakdown, cold boot vs restore
 - [ ] Clones per GB from PSS (`/proc/<pid>/smaps_rollup`); concurrency sweep
-- [ ] `docs/benchmarks.md` table and charts; tag `v0.4.0`; learning doc 17 (benchmarks)
+- [ ] `docs/benchmarks.md` table and charts; tag `v0.4.0`; learning doc 18 (benchmarks)
 
 ### Week 11: hardening
 - [ ] Prometheus metrics, Go fuzzing of the policy parser, graceful shutdown, lint-clean
-- [ ] Learning doc 18 (production-quality Go)
+- [ ] Learning doc 19 (production-quality Go)
 
 ### Week 12: design and presentation
 - [ ] `docs/design/multi-host.md`: Stage 2 on paper (worker registry, memory-aware scheduler)
@@ -176,7 +218,7 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 | Jailer needs root on the demo machine | Open, mostly retired: the week-4 jailer code (per-clone UIDs, the log pipe, the scratch copy, the jailer-mode daemon) passed several manual root runs of `make e2e-jailer` on the dev machine on 2026-11-24 (restore 28.6–60.5 ms; Demo 1 with three jailed UIDs), and the user ran `scripts/demo1.sh --jailer` on 2026-11-25. It is not in CI | Rootless mode, said out loud: `scripts/demo1.sh` prints "rootless mode (fallback)" ([ADR-0005](adr/0005-rootless-and-jailer-modes.md)) |
 | Nested Firecracker on Apple Silicon fails or is too slow (week 4b, part B) | Open, mostly retired if the numbers confirm it: the B0 spike (`scripts/macos/spike.sh`) ran on the M4 and worked, as the user reported; its results file (versions, timings) is pending, and the checklist after it has not run yet. Nested virtualization needs an M3 or newer and macOS 15 or newer; it may fail at vCPU creation, the vGIC, or LoadSnapshot (Apple's cores have no architectural PMU), and macOS or Lima updates may change it, so every run records their versions. Nested times are labelled as such | Accept a negative result without sinking hours into it: ADR-0008 records it, the Mac shows recordings only, live demos stay on the Linux desktop, and the rest of part B goes to "Later" |
 | Networking takes too long | — | Keep networking off and say so in the report |
-| Scope creep | Freeze after week 4. Two approved changes since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack, and week 4c (2026-12-09, AI agents in the sandbox, in two PRs); anything new found during them goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
+| Scope creep | Freeze after week 4. Three approved changes since: week 4b (2026-11-24, the demo page and macOS), with its own budget from the calendar's slack, week 4c (2026-12-09, AI agents in the sandbox, in two PRs), and week 4e (2026-12-16, the release-gate demonstration); anything new found during them goes to "Later" | "Later" list; if 4b overruns, the week-11 items move to "Later" first |
 | Overclaiming security | [Threat model](threat-model.md), [SECURITY.md](../SECURITY.md) | State that it is not audited |
 
 ## Hour log
@@ -187,6 +229,11 @@ Planned in `.claude/plans/agent-integration.md` (revision 2, approved by the arc
 | 4b-A | 1.0 | The demo page (`sandboxctl ui`), wall-clock time of the build in two sittings (2026-11-25 08:29–09:01, 2026-11-27 18:56–19:25), checks and the sample recording included; within the 12 h budget of part A, so the week-11 items stay |
 | 4c (PR 1) | 0.7 | AI agents in the sandbox, PR 1 (the core, `sandboxctl mcp`, `scripts/macos/mcp.sh`, docs), wall-clock time of the build in one sitting (2026-12-09 21:54–22:35), checks, the KVM e2e runs and the hand checks of the Mac scripts with stand-ins included; the user's Mac run and a real Claude Code session are not in it |
 | 4c (PR 1, review) | 0.3 | The overseer's findings on PR 1 (the claimed label escaping its quotes on the page, a dropped session dying of SIGPIPE, tools/list in the read loop, lazy connect, 30.0 as an integer, two docs fixes), wall-clock 2026-12-09 22:30–22:45, the full check list included |
+| 4d (Part A) | 0.6 | Python and bash in the guest and the PR 1 follow-ups, wall-clock time of the build in one sitting (2026-12-13 18:18–18:55), the baseline and after measurements, the apk format check, checks and the KVM e2e runs included; the Mac and the root run are not in it |
+| 4d (Part B) | 0.7 | Files into and out of a run, wall-clock time of the build in one sitting (2026-12-14 23:16–23:58), the KVM e2e runs, the docs' examples tried for real, and the full check list included; the Mac, the root run and a real Claude Code session are not in it |
+| 4d (Part B, review) | 0.1 | The overseer's findings on Part B (the e2e killer racing /proc, the NOT_REGULAR wording, the input-budget wording, one buffer per GetFiles chunk), wall-clock 2026-12-15 00:15–00:22, the repeated e2e subtest and the full check list included |
+| 4e | 1.3 | The release-gate demonstration (`research/release_gate.py`, the four candidates, the page, the release step, live advice, docs), wall-clock time of the build in two sittings (2026-12-16 16:52–17:50, 2026-12-17 00:40–01:00, UTC+6), the offline tests in Python 3.14 and 3.9, the live rehearsal on Linux and the Go checks included; the user's Mac rehearsal, a live `--agent` run and the presentation are not in it (the user's plan budgets 24 h for Dec 13 to 27) |
+| 4e (review) | 0.2 | The overseer's findings: `--safe-mode` and a true disclosure for live advice, a reference split over two diagnostic lines, no release from a custom server, a bounded advice call when a descendant holds its output, docs fixes (ADR-0001 status, the cancelled run's ID, UTC dates, what the page trusts), wider static guards; wall-clock 2026-12-17 01:08–01:20 (UTC+6), the full check list and a live run included |
 
 ## Later (after the freeze)
 - Anchor the audit log's newest hash outside the file (for example in a second file root keeps, or a remote log), so removing the newest records or rewriting the whole chain is detected too (threat model T11)

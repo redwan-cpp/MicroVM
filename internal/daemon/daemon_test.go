@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/redwan-cpp/MicroVM/internal/agent"
 	"github.com/redwan-cpp/MicroVM/internal/agentclient"
 	"github.com/redwan-cpp/MicroVM/internal/audit"
 	"github.com/redwan-cpp/MicroVM/internal/clone"
@@ -58,6 +59,9 @@ type fakeCloner struct {
 	restoreErr error // returned by every Restore
 	destroyErr error // returned by every Destroy
 	mountErr   error // returned by every MountScratch
+	putErr     error // returned by every PutFiles
+	getErr     error // returned by every GetFiles (after the files before it)
+	getBlock   bool  // GetFiles waits until its context ends
 
 	mu        sync.Mutex
 	active    int // clones that exist now
@@ -66,6 +70,8 @@ type fakeCloner struct {
 	destroys  map[string]int // run ID → Destroy calls
 	slots     []int
 	gate      chan struct{} // "hold" waits on it
+	puts      int           // PutFiles calls
+	gets      int           // GetFiles calls
 }
 
 func newFakeCloner(store *snapshot.Store) *fakeCloner {
@@ -89,7 +95,7 @@ func (f *fakeCloner) Restore(ctx context.Context, class, id string, slot int) (V
 	if err != nil {
 		return nil, err
 	}
-	return &fakeVM{f: f, id: id, version: v}, nil
+	return &fakeVM{f: f, id: id, version: v, disk: map[string][]byte{}}, nil
 }
 
 func (f *fakeCloner) stats() (active, maxActive, restores int, destroys map[string]int) {
@@ -106,6 +112,76 @@ type fakeVM struct {
 	f       *fakeCloner
 	id      string
 	version *snapshot.Version
+
+	mu   sync.Mutex
+	disk map[string][]byte // its /work: the input files, and what "write" writes
+}
+
+// PutFiles keeps the files on the fake disk.
+func (v *fakeVM) PutFiles(_ context.Context, files []*agentv1.InputFile) error {
+	v.f.mu.Lock()
+	v.f.puts++
+	err := v.f.putErr
+	v.f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, f := range files {
+		v.disk[f.GetPath()] = bytes.Clone(f.GetContent())
+	}
+	return nil
+}
+
+// GetFiles returns what the fake disk has, like agentclient: one File
+// per path, onFile for each one read; "dir" is a folder. The caps cut.
+func (v *fakeVM) GetFiles(ctx context.Context, paths []string, maxFile, maxTotal uint64, onFile func(int, []byte)) ([]agentclient.File, error) {
+	v.f.mu.Lock()
+	v.f.gets++
+	getErr, block := v.f.getErr, v.f.getBlock
+	v.f.mu.Unlock()
+	perFile, left, err := agent.OutputLimits(maxFile, maxTotal)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agentclient.File, len(paths))
+	for i, p := range paths {
+		out[i].Path = p
+	}
+	if block {
+		<-ctx.Done()
+		for i := range out {
+			out[i].Status, out[i].Detail = agentclient.FileError, "the transfer was cancelled"
+		}
+		return out, fmt.Errorf("agentclient: get files: %w", ctx.Err())
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for i, p := range paths {
+		if getErr != nil && i == len(paths)-1 {
+			out[i].Status, out[i].Detail = agentclient.FileError, "the transfer failed"
+			return out, getErr
+		}
+		data, ok := v.disk[p]
+		switch {
+		case p == "dir":
+			out[i].Status = agentclient.FileNotRegular
+			continue
+		case !ok:
+			out[i].Status = agentclient.FileMissing
+			continue
+		}
+		n := min(uint64(len(data)), perFile, left)
+		left -= n
+		sum := sha256.Sum256(data[:n])
+		out[i] = agentclient.File{Path: p, Status: agentclient.FileReturned, Size: n, ReportedSize: uint64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+		if n < uint64(len(data)) {
+			out[i].Status = agentclient.FileTruncated
+		}
+		onFile(i, data[:n])
+	}
+	return out, nil
 }
 
 func (v *fakeVM) MountScratch(context.Context) error { return v.f.mountErr }
@@ -155,6 +231,17 @@ func (v *fakeVM) Exec(ctx context.Context, req *agentv1.ExecRequest, stdout, std
 		return res(agentclient.Result{OutputTruncated: true, OutputBytes: uint64(n)}) //nolint:gosec // G115: a small test size
 	case "timeout":
 		return res(agentclient.Result{TimedOut: true})
+	case "write": // write PATH TEXT: a file on the fake disk
+		v.mu.Lock()
+		v.disk[argv[1]] = []byte(argv[2])
+		v.mu.Unlock()
+		return res(agentclient.Result{Exited: true})
+	case "big": // big PATH N: N bytes of a pattern
+		n, _ := strconv.Atoi(argv[2])
+		v.mu.Lock()
+		v.disk[argv[1]] = bytes.Repeat([]byte("0123456789"), n/10)
+		v.mu.Unlock()
+		return res(agentclient.Result{Exited: true, ExitCode: 7})
 	case "block": // until the run is cancelled
 		<-ctx.Done()
 		return clone.ExecResult{}, fmt.Errorf("agentclient: exec: %w", ctx.Err())
@@ -302,6 +389,9 @@ type collected struct {
 	stdout, stderr bytes.Buffer
 	order          []string // "out"/"err" per chunk
 	result         *daemonv1.RunResult
+	files          map[uint32][]byte // file events, by index
+	fileChunks     int
+	maxFileChunk   int
 }
 
 // runToEnd runs req and reads the whole stream.
@@ -337,6 +427,13 @@ func runToEnd(t *testing.T, c daemonv1.SandboxServiceClient, req *daemonv1.RunRe
 			got.order = append(got.order, "err")
 		case *daemonv1.RunResponse_Result:
 			got.result = ev.Result
+		case *daemonv1.RunResponse_File:
+			if got.files == nil {
+				got.files = map[uint32][]byte{}
+			}
+			got.files[ev.File.GetIndex()] = append(got.files[ev.File.GetIndex()], ev.File.GetData()...)
+			got.fileChunks++
+			got.maxFileChunk = max(got.maxFileChunk, len(ev.File.GetData()))
 		}
 	}
 }

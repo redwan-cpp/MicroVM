@@ -344,6 +344,26 @@ func (c *Clone) MountScratch(ctx context.Context) error {
 	return nil
 }
 
+// PutFiles writes a run's input files under /work
+// (agentclient.Client.PutFiles): after MountScratch, before Exec.
+func (c *Clone) PutFiles(ctx context.Context, files []*agentv1.InputFile) error {
+	if err := c.agent.PutFiles(ctx, files); err != nil {
+		return fmt.Errorf("clone: %w", err)
+	}
+	return nil
+}
+
+// GetFiles reads files back from /work (agentclient.Client.GetFiles,
+// whose checks all apply).
+func (c *Clone) GetFiles(ctx context.Context, paths []string, maxFile, maxTotal uint64,
+	onFile func(int, []byte)) ([]agentclient.File, error) {
+	files, err := c.agent.GetFiles(ctx, paths, maxFile, maxTotal, onFile)
+	if err != nil {
+		return files, fmt.Errorf("clone: %w", err)
+	}
+	return files, nil
+}
+
 // LogTail returns the end of Firecracker's own log, safe to print. It is
 // kept in a 64 KiB ring buffer, never in a file that could grow.
 func (c *Clone) LogTail(n int) string { return c.proc.LogTail(n) }

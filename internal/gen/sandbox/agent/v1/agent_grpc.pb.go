@@ -38,6 +38,8 @@ const (
 	AgentService_SyncTime_FullMethodName     = "/sandbox.agent.v1.AgentService/SyncTime"
 	AgentService_Reseed_FullMethodName       = "/sandbox.agent.v1.AgentService/Reseed"
 	AgentService_MountScratch_FullMethodName = "/sandbox.agent.v1.AgentService/MountScratch"
+	AgentService_PutFiles_FullMethodName     = "/sandbox.agent.v1.AgentService/PutFiles"
+	AgentService_GetFiles_FullMethodName     = "/sandbox.agent.v1.AgentService/GetFiles"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -64,6 +66,25 @@ type AgentServiceClient interface {
 	// from then on Exec runs in /work unless working_dir says otherwise.
 	// Calling it again is fine: it changes nothing.
 	MountScratch(ctx context.Context, in *MountScratchRequest, opts ...grpc.CallOption) (*MountScratchResponse, error)
+	// PutFiles writes the run's input files under /work. It is accepted
+	// once per VM, only after MountScratch and only before the first Exec
+	// after it (commands run before MountScratch, as in the VM a snapshot
+	// is made from, do not count).
+	// Each file is created new (never over an existing one, never through
+	// a symbolic link); missing folders are made with mode 0755. The whole
+	// input fits in one message: at most 16 files, each at most 128 KiB,
+	// at most 512 KiB in all. Any bad name or limit fails the whole call
+	// with InvalidArgument naming the file; nothing is repaired.
+	PutFiles(ctx context.Context, in *PutFilesRequest, opts ...grpc.CallOption) (*PutFilesResponse, error)
+	// GetFiles reads files back from /work after a command, in the order
+	// asked for. For each path it sends exactly one header and then, if
+	// the file was read, its bytes in chunks of at most 32 KiB. Only
+	// regular files on the scratch disk itself are read (not through a
+	// symbolic link, not on a file system mounted inside /work). A FIFO is
+	// opened without blocking and reported, never read; a device node or a
+	// socket cannot be opened (/work is nodev) and comes back as an error.
+	// The host checks everything it receives (docs/threat-model.md).
+	GetFiles(ctx context.Context, in *GetFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetFilesResponse], error)
 }
 
 type agentServiceClient struct {
@@ -133,6 +154,35 @@ func (c *agentServiceClient) MountScratch(ctx context.Context, in *MountScratchR
 	return out, nil
 }
 
+func (c *agentServiceClient) PutFiles(ctx context.Context, in *PutFilesRequest, opts ...grpc.CallOption) (*PutFilesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PutFilesResponse)
+	err := c.cc.Invoke(ctx, AgentService_PutFiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentServiceClient) GetFiles(ctx context.Context, in *GetFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetFilesResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_GetFiles_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GetFilesRequest, GetFilesResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_GetFilesClient = grpc.ServerStreamingClient[GetFilesResponse]
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -157,6 +207,25 @@ type AgentServiceServer interface {
 	// from then on Exec runs in /work unless working_dir says otherwise.
 	// Calling it again is fine: it changes nothing.
 	MountScratch(context.Context, *MountScratchRequest) (*MountScratchResponse, error)
+	// PutFiles writes the run's input files under /work. It is accepted
+	// once per VM, only after MountScratch and only before the first Exec
+	// after it (commands run before MountScratch, as in the VM a snapshot
+	// is made from, do not count).
+	// Each file is created new (never over an existing one, never through
+	// a symbolic link); missing folders are made with mode 0755. The whole
+	// input fits in one message: at most 16 files, each at most 128 KiB,
+	// at most 512 KiB in all. Any bad name or limit fails the whole call
+	// with InvalidArgument naming the file; nothing is repaired.
+	PutFiles(context.Context, *PutFilesRequest) (*PutFilesResponse, error)
+	// GetFiles reads files back from /work after a command, in the order
+	// asked for. For each path it sends exactly one header and then, if
+	// the file was read, its bytes in chunks of at most 32 KiB. Only
+	// regular files on the scratch disk itself are read (not through a
+	// symbolic link, not on a file system mounted inside /work). A FIFO is
+	// opened without blocking and reported, never read; a device node or a
+	// socket cannot be opened (/work is nodev) and comes back as an error.
+	// The host checks everything it receives (docs/threat-model.md).
+	GetFiles(*GetFilesRequest, grpc.ServerStreamingServer[GetFilesResponse]) error
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -181,6 +250,12 @@ func (UnimplementedAgentServiceServer) Reseed(context.Context, *ReseedRequest) (
 }
 func (UnimplementedAgentServiceServer) MountScratch(context.Context, *MountScratchRequest) (*MountScratchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MountScratch not implemented")
+}
+func (UnimplementedAgentServiceServer) PutFiles(context.Context, *PutFilesRequest) (*PutFilesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PutFiles not implemented")
+}
+func (UnimplementedAgentServiceServer) GetFiles(*GetFilesRequest, grpc.ServerStreamingServer[GetFilesResponse]) error {
+	return status.Error(codes.Unimplemented, "method GetFiles not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -286,6 +361,35 @@ func _AgentService_MountScratch_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_PutFiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PutFilesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).PutFiles(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_PutFiles_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).PutFiles(ctx, req.(*PutFilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentService_GetFiles_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GetFilesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServiceServer).GetFiles(m, &grpc.GenericServerStream[GetFilesRequest, GetFilesResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_GetFilesServer = grpc.ServerStreamingServer[GetFilesResponse]
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -309,11 +413,20 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "MountScratch",
 			Handler:    _AgentService_MountScratch_Handler,
 		},
+		{
+			MethodName: "PutFiles",
+			Handler:    _AgentService_PutFiles_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Exec",
 			Handler:       _AgentService_Exec_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "GetFiles",
+			Handler:       _AgentService_GetFiles_Handler,
 			ServerStreams: true,
 		},
 	},

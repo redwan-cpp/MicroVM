@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,6 +49,25 @@ func (f *fakeDaemon) Run(req *daemonv1.RunRequest, stream daemonv1.SandboxServic
 		res.Outcome, res.OutputTruncated = daemonv1.Outcome_OUTCOME_OUTPUT_TRUNCATED, true
 	case "refuse":
 		return status.Error(codes.InvalidArgument, "argv is bad")
+	case "files": // echo the input files back; "big" comes back cut, others are missing
+		res.Outcome, res.Exited = daemonv1.Outcome_OUTCOME_EXITED, true
+		in := map[string][]byte{}
+		for _, f := range req.GetInputFiles() {
+			in[f.GetPath()] = f.GetContent()
+		}
+		for i, p := range req.GetOutputPaths() {
+			data, ok := in[p]
+			st := daemonv1.FileStatus_FILE_STATUS_RETURNED
+			switch {
+			case p == "big":
+				data, st = []byte("first"), daemonv1.FileStatus_FILE_STATUS_TRUNCATED
+			case !ok:
+				res.Files = append(res.Files, &daemonv1.OutputFile{Path: p, Status: daemonv1.FileStatus_FILE_STATUS_MISSING})
+				continue
+			}
+			_ = stream.Send(&daemonv1.RunResponse{Event: &daemonv1.RunResponse_File{File: &daemonv1.FileChunk{Index: uint32(i), Path: p, Data: data}}}) //nolint:gosec // G115: a few paths
+			res.Files = append(res.Files, &daemonv1.OutputFile{Path: p, Status: st, SizeBytes: uint64(len(data)), ReportedSizeBytes: 99})
+		}
 	default:
 		res.Outcome, res.Error = daemonv1.Outcome_OUTCOME_FAILED, "restore: no"
 	}
@@ -488,4 +508,119 @@ func TestAutostartSocket(t *testing.T) {
 	if _, err := autostartSocket("", get(nil)); err == nil {
 		t.Error("no XDG_RUNTIME_DIR and no socket: no error")
 	}
+}
+
+func TestRunPutAndGet(t *testing.T) {
+	fake := &fakeDaemon{}
+	sock := serveFake(t, fake)
+	dir := t.TempDir()
+	in := filepath.Join(dir, "data.csv")
+	if err := os.WriteFile(in, []byte("a,b\n1,2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	if err := os.Mkdir(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	back, cut := filepath.Join(out, "back.csv"), filepath.Join(out, "cut")
+	code, _, stderr := sandboxctl(t, "", nil, "--socket", sock, "run", "--put", in, "--put", in+":sub/copy.csv",
+		"--get", "data.csv:"+back, "--get", "big:"+cut, "--get", "nope:"+filepath.Join(out, "nope"), "--", "files")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	r := fake.last
+	if len(r.GetInputFiles()) != 2 || r.GetInputFiles()[0].GetPath() != "data.csv" || r.GetInputFiles()[1].GetPath() != "sub/copy.csv" ||
+		strings.Join(r.GetOutputPaths(), ",") != "data.csv,big,nope" {
+		t.Errorf("request %v", r)
+	}
+	if data, err := os.ReadFile(back); err != nil || string(data) != "a,b\n1,2\n" { //nolint:gosec // G304: a test file
+		t.Errorf("back.csv: %q, %v", data, err)
+	}
+	if info, err := os.Stat(back); err != nil || info.Mode().Perm() != 0o644&^currentUmaskBits() {
+		t.Errorf("back.csv mode: %v, %v", info, err)
+	}
+	if data, _ := os.ReadFile(cut); string(data) != "first" { //nolint:gosec // G304: a test file
+		t.Errorf("cut: %q", data)
+	}
+	if !strings.Contains(stderr, "big: TRUNCATED, 5 of 99 bytes") || !strings.Contains(stderr, "nope: MISSING [guest-reported]") ||
+		!strings.Contains(stderr, "saved only the first 5 bytes") {
+		t.Errorf("stderr %q", stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(out, "nope")); err == nil {
+		t.Error("a missing file was written locally")
+	}
+
+	// An existing local file is refused before anything runs, unless
+	// --force; a symbolic link is never followed, even with --force.
+	fake.last = nil
+	if code, _, stderr := sandboxctl(t, "", nil, "--socket", sock, "run", "--get", "data.csv:"+back, "--", "files"); code != exitUsage ||
+		!strings.Contains(stderr, "--force") || fake.last != nil {
+		t.Errorf("an existing file: exit %d, %q", code, stderr)
+	}
+	if code, _, stderr := sandboxctl(t, "", nil, "--socket", sock, "run", "--force", "--put", in, "--get", "data.csv:"+back, "--", "files"); code != 0 {
+		t.Errorf("--force: exit %d, %q", code, stderr)
+	}
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(out, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := sandboxctl(t, "", nil, "--socket", sock, "run", "--force", "--put", in, "--get", "data.csv:"+link, "--", "files"); code != exitFailed {
+		t.Errorf("--get through a link: exit %d, want %d", code, exitFailed)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "keep" { //nolint:gosec // G304: a test file
+		t.Errorf("the link's target was written: %q", data)
+	}
+}
+
+func TestRunFileFlagErrors(t *testing.T) {
+	dir := t.TempDir()
+	small := filepath.Join(dir, "small")
+	big := filepath.Join(dir, "big")
+	if err := os.WriteFile(small, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(big, make([]byte, 128<<10+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"file too big":     {"--put", big},
+		"bad remote name":  {"--put", small + ":../x"},
+		"absolute remote":  {"--put", small + ":/etc/x"},
+		"missing local":    {"--put", filepath.Join(dir, "nope")},
+		"a folder":         {"--put", dir + ":d"},
+		"bad get name":     {"--get", "../x:" + filepath.Join(dir, "o")},
+		"same local twice": {"--get", "a:" + filepath.Join(dir, "o"), "--get", "b:" + filepath.Join(dir, "o")},
+		"prefix conflict":  {"--put", small + ":a", "--put", small + ":a/b"},
+	} {
+		args = append(append([]string{"--socket", "/nonexistent", "run"}, args...), "--", "x")
+		if code, _, stderr := sandboxctl(t, "", nil, args...); code != exitUsage || stderr == "" {
+			t.Errorf("%s: exit %d, %q", name, code, stderr)
+		}
+	}
+	// stdin and files share one 960 KiB budget.
+	var args []string
+	for i := range 4 {
+		f := filepath.Join(dir, fmt.Sprintf("f%d", i))
+		if err := os.WriteFile(f, make([]byte, 128<<10), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--put", f)
+	}
+	stdin := strings.Repeat("x", 960<<10-512<<10+1)
+	args = append(append([]string{"--socket", "/nonexistent", "run", "--stdin"}, args...), "--", "cat")
+	if code, _, stderr := sandboxctl(t, stdin, nil, args...); code != exitUsage || !strings.Contains(stderr, "960 KiB") {
+		t.Errorf("over the shared budget: exit %d, %q", code, stderr)
+	}
+}
+
+// currentUmaskBits is the process's umask, read without changing it for
+// long.
+func currentUmaskBits() os.FileMode {
+	m := syscall.Umask(0)
+	syscall.Umask(m)
+	return os.FileMode(m) //nolint:gosec // G115: a umask
 }

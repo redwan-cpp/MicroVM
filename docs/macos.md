@@ -234,6 +234,14 @@ from `spike-results/spike-<time>.txt`.
 | `scripts/macos/vm.sh make e2e-jailer` | pending |
 | `scripts/macos/demo-ui.sh`: page opens on the Mac, a scenario runs, Ctrl-C leaves nothing | pending |
 
+## Python in the guest (week 4d): re-run setup
+
+The guest image now has Python 3 and bash ([ADR-0004](adr/0004-alpine-guest-rootfs.md#amendment-2026-12-13-python-3-and-bash-through-a-lockfile)), and the snapshot store's format went from 3 to 4. A VM set up before keeps its old store, which the new daemon refuses ("run make snapshots"). So after updating, **re-run `scripts/macos/setup.sh`** (with `--ref guest-python` until that branch is merged): it rebuilds the guest image and the snapshots in the VM. The first build there downloads the aarch64 packages that `guest/packages-aarch64.lock` names (about 16 MB from Alpine's mirror, each checked against its SHA-256), then keeps them in the VM's `guest/out/cache/apk/aarch64/`. If Alpine's mirror no longer has a locked package, the build stops and says so; the lockfile is then renewed on an x86_64 Linux host (`scripts/lock-guest-packages.sh`), not on the Mac. Run setup the day before a demo, not an hour before.
+
+**Files in and out (week 4d, Part B)** changed the agent, and the store's format went from 4 to 5: re-run `scripts/macos/setup.sh` once more after updating (with `--ref run-files` until that branch is merged). It downloads nothing new: the packages are the same. A round trip with files through `scripts/macos/mcp.sh` has not run on a Mac yet.
+
+Not yet seen on a Mac: Python's start-up times on aarch64 in the nested VM, and the image built in the Lima VM (the x86_64 desktop builds the same aarch64 image and checks it, but runs nothing from it).
+
 ## An AI agent on the Mac
 
 Claude Code on the Mac can run the code it writes in the sandbox in the VM: `scripts/macos/mcp.sh` is its MCP server command (`--check` tests every piece first). It uses the demo page's daemon socket in the VM, so the page shows the agent's runs. Setup and the `claude mcp add` line: [agents.md](agents.md), "Connecting Claude Code on the Mac". Its first run on a Mac found a bug in `--check` (macOS's `/bin/bash` 3.2 cannot parse a `case` inside `$( ... )`), which is fixed; the second found a `sandboxd` started by hand in the VM holding the state folder's lock, which `--check` now explains. After that `--check` passed on the user's Mac, every step (2026-12-10). A real Claude Code session there is not yet reported. Before those runs it was checked by hand with stand-ins for Lima and ssh (the "VM" being the Linux desktop); those checks are not part of the repository's tests.
