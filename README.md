@@ -1,8 +1,10 @@
 # MicroVM Sandbox
 
-**[Download the project demo (MP4, 3:58)](demo-final.mp4?raw=true)** · **[Read the full technical report (PDF, 55 pages)](technical-report.pdf)**
-
 **Run untrusted code in disposable Firecracker microVMs, each restored from a saved snapshot in milliseconds.**
+
+https://github.com/user-attachments/assets/4e54602d-5ca0-4906-8958-c8e954abeddb
+
+**[Download the project demo (MP4, 3:58)](demo-final.mp4?raw=true)** · **[Read the full technical report (PDF, 55 pages)](technical-report.pdf)**
 
 AI agents and scripts run code with our permissions, and one bad command can delete files or leak secrets. Containers share the host kernel, so a kernel bug can break out of them. Full VMs are safe but take seconds to start. MicroVM Sandbox gives **every run its own hardware-isolated microVM**. It restores the VM from a copy-on-write snapshot, applies a per-run policy (CPU, memory, files, network), runs the command and destroys everything afterwards.
 
